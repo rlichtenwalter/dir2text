@@ -110,7 +110,7 @@ publish: ## Publish version TAG to PyPI (TAG=X.Y.Z CONFIRM=yes required)
 	  echo "ERROR: could not read [pypi] password from ~/.pypirc"; \
 	  exit 1; \
 	fi; \
-	UV_PUBLISH_TOKEN="$$token" uv publish
+	UV_PUBLISH_TOKEN="$$token" uv publish --check-url https://pypi.org/simple/
 
 clean: ## Clean build artifacts
 	rm -rf .pytest_cache .ruff_cache __pycache__ dist build *.egg-info
