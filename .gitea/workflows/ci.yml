@@ -24,7 +24,7 @@ jobs:
   # ==========================================================================
   quality:
     name: Quality
-    runs-on: ubuntu-latest
+    runs-on: base
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install dev + all extras (needed for make test invoked by pre-push hook)
@@ -44,7 +44,7 @@ jobs:
   # ==========================================================================
   lint:
     name: Lint & Format
-    runs-on: ubuntu-latest
+    runs-on: base
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -68,7 +68,7 @@ jobs:
   # ==========================================================================
   typecheck:
     name: Type Check
-    runs-on: ubuntu-latest
+    runs-on: base
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -89,7 +89,7 @@ jobs:
   # ==========================================================================
   test:
     name: Test (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    runs-on: base
     needs: [lint, typecheck]
     strategy:
       fail-fast: false
@@ -116,7 +116,7 @@ jobs:
   # ==========================================================================
   build:
     name: Build Package
-    runs-on: ubuntu-latest
+    runs-on: base
     needs: [test]
     steps:
       - name: Checkout code
@@ -148,7 +148,7 @@ jobs:
   # ==========================================================================
   secret-scan:
     name: Secret Scan
-    runs-on: ubuntu-latest
+    runs-on: base
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
