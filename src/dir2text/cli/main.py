@@ -42,8 +42,11 @@ Example:
 
 import argparse
 import importlib.util
+import logging
+import os
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 
 from dir2text.cli.argparser import create_parser, validate_args
 from dir2text.cli.safe_writer import SafeWriter
@@ -86,6 +89,44 @@ def check_tiktoken_available() -> bool:
         True if tiktoken is installed, False otherwise.
     """
     return importlib.util.find_spec("tiktoken") is not None
+
+
+class _OutputFileExclusionRules(BaseExclusionRules):
+    """Exclude the run's own output file when it lies inside the scanned directory.
+
+    Without this, a second run with ``-o`` pointing inside the scanned directory
+    would find the output file, truncate it, and then read it back while writing
+    to it, growing it without bound.
+
+    The file is matched by device and inode when it already exists, which also
+    catches it under another name (a hard link, or a followed symlink), and by its
+    resolved path otherwise.
+    """
+
+    def __init__(self, output_file: Path, root_dir: Path, follow_symlinks: bool) -> None:
+        self._root_dir = root_dir
+        self._follow_symlinks = follow_symlinks
+        self._output_path = output_file.resolve()
+        try:
+            stat_result = os.stat(output_file)
+            self._output_id: tuple[int, int] | None = (stat_result.st_dev, stat_result.st_ino)
+        except OSError:
+            self._output_id = None
+
+    def exclude(self, path: str) -> bool:
+        """Return True if ``path``, relative to the scanned directory, is the output file."""
+        candidate = self._root_dir / path.rstrip("/")
+        if self._output_id is None:
+            return candidate.resolve() == self._output_path
+        try:
+            stat_result = os.stat(candidate, follow_symlinks=self._follow_symlinks)
+        except OSError:
+            return False
+        return (stat_result.st_dev, stat_result.st_ino) == self._output_id
+
+    def has_rules(self) -> bool:
+        """Return True: this rule always excludes the one output file."""
+        return True
 
 
 def _build_exclusion_rules(git_rules: GitIgnoreExclusionRules, args: argparse.Namespace) -> BaseExclusionRules | None:
@@ -134,6 +175,14 @@ def _build_exclusion_rules(git_rules: GitIgnoreExclusionRules, args: argparse.Na
             else:
                 raise
 
+    # Never read back the output file being written
+    if getattr(args, "output", None):
+        rules_list.append(
+            _OutputFileExclusionRules(
+                Path(args.output), Path(args.directory), follow_symlinks=bool(getattr(args, "follow_symlinks", False))
+            )
+        )
+
     # Return appropriate rules object based on what we found
     if len(rules_list) == 0:
         return None  # No exclusions
@@ -144,6 +193,23 @@ def _build_exclusion_rules(git_rules: GitIgnoreExclusionRules, args: argparse.Na
         from dir2text.exclusion_rules.composite_rules import CompositeExclusionRules
 
         return CompositeExclusionRules(rules_list)
+
+
+_WARNING_HANDLER_NAME = "dir2text-cli-warnings"
+
+
+def _enable_warnings_on_stderr() -> None:
+    """Print warnings from the dir2text logger to stderr as ``Warning: <message>``."""
+    library_logger = logging.getLogger("dir2text")
+    # Replace a handler left by an earlier in-process call rather than stacking another.
+    for old in [h for h in library_logger.handlers if h.name == _WARNING_HANDLER_NAME]:
+        library_logger.removeHandler(old)
+    handler = logging.StreamHandler(sys.stderr)
+    handler.set_name(_WARNING_HANDLER_NAME)
+    handler.setFormatter(logging.Formatter("Warning: %(message)s"))
+    library_logger.addHandler(handler)
+    library_logger.setLevel(logging.WARNING)
+    library_logger.propagate = False
 
 
 def main() -> None:
@@ -190,9 +256,14 @@ def main() -> None:
         # Map CLI permission actions to internal enum
         perm_action = {
             "ignore": PermissionAction.IGNORE,
-            "warn": PermissionAction.RAISE,
+            "warn": PermissionAction.WARN,
             "fail": PermissionAction.RAISE,
         }[args.permission_action]
+
+        # PermissionAction.WARN reports skipped items on the dir2text logger;
+        # show them on stderr in the CLI's own "Warning: ..." style.
+        if perm_action == PermissionAction.WARN:
+            _enable_warnings_on_stderr()
 
         # Map CLI binary actions to internal enum
         bin_action = {
@@ -271,12 +342,9 @@ def main() -> None:
                     pass  # SafeWriter will automatically close in the context manager
 
         except PermissionError as e:
-            if args.permission_action == "warn":
-                print(f"Warning: {e!s}", file=sys.stderr)
-            elif args.permission_action == "fail":
-                print(f"Error: {e!s}", file=sys.stderr)
-                sys.exit(126)
-            # For "ignore", we simply continue
+            # Only "fail" (PermissionAction.RAISE) raises; "ignore" and "warn" skip.
+            print(f"Error: {e!s}", file=sys.stderr)
+            sys.exit(126)
 
         except BinaryFileError as e:
             # Only reachable for "fail" mode. "warn" is handled via the on_binary_file

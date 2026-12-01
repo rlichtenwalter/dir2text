@@ -85,7 +85,7 @@ class StreamingDir2Text:
             output_format: Format for output ('xml' or 'json')
             tokenizer_model: Model to use for counting. If None, token counting is disabled.
             permission_action: How to handle permission errors during traversal.
-                Can be either "ignore" or "raise", or a PermissionAction enum value.
+                Can be "ignore", "warn" or "raise", or a PermissionAction enum value.
                 Defaults to "ignore".
             binary_action: How to handle binary files during content processing.
                 Can be either "ignore", "raise", or "encode", or a BinaryAction enum value.
@@ -113,7 +113,7 @@ class StreamingDir2Text:
                 permission_action = PermissionAction(permission_action.lower())
             except ValueError as e:
                 raise ValueError(
-                    f"Invalid permission_action: {permission_action}. Must be one of: 'ignore', 'raise'"
+                    f"Invalid permission_action: {permission_action}. Must be one of: 'ignore', 'warn', 'raise'"
                 ) from e
 
         # Handle binary_action input
@@ -144,8 +144,12 @@ class StreamingDir2Text:
         else:
             self._strategy = JSONOutputStrategy()
 
+        # Binary detection accepts any text that decodes in a common encoding
+        # (latin-1 among them), so a file classed as text may not be valid UTF-8.
+        # Replace undecodable bytes instead of failing after the file's start tag
+        # has already been written.
         self._content_printer = FileContentPrinter(
-            self._fs_tree, self._strategy, tokenizer=self._counter, binary_action=binary_action
+            self._fs_tree, self._strategy, tokenizer=self._counter, errors="replace", binary_action=binary_action
         )
 
         # Initialize metrics that are immediately available
@@ -418,7 +422,7 @@ class Dir2Text(StreamingDir2Text):
             output_format: Format for output ('xml' or 'json')
             tokenizer_model: Model to use for token counting, or None to disable token counting
             permission_action: How to handle permission errors during traversal.
-                Can be either "ignore" or "raise", or a PermissionAction enum value.
+                Can be "ignore", "warn" or "raise", or a PermissionAction enum value.
                 Defaults to "ignore".
             binary_action: How to handle binary files during content processing.
                 Can be either "ignore", "raise", or "encode", or a BinaryAction enum value.

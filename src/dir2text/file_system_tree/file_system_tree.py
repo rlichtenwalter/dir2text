@@ -6,6 +6,7 @@ and directories based on specified rules.
 """
 
 import contextlib
+import logging
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,6 +16,8 @@ from dir2text.file_system_tree.file_identifier import FileIdentifier
 from dir2text.file_system_tree.file_system_node import FileSystemNode
 from dir2text.file_system_tree.permission_action import PermissionAction
 from dir2text.types import PathType
+
+logger = logging.getLogger(__name__)
 
 
 class FileSystemTree:
@@ -34,8 +37,9 @@ class FileSystemTree:
         included in the tree, and symlink loop detection prevents infinite recursion.
 
     Permission Handling:
-        Permission errors during traversal can be handled in two ways:
+        Permission errors during traversal can be handled in three ways:
         - IGNORE (default): Silently skip inaccessible files/directories
+        - WARN: Skip inaccessible files/directories and log a warning
         - RAISE: Immediately raise PermissionError when access is denied
 
     Attributes:
@@ -267,7 +271,9 @@ class FileSystemTree:
             except PermissionError as e:
                 if self.permission_action == PermissionAction.RAISE:
                     raise PermissionError(f"Access denied to {path}: {e}") from e
-                # For IGNORE, we keep the directory node but skip its contents
+                if self.permission_action == PermissionAction.WARN:
+                    logger.warning("Skipping directory %s: %s", relative_path or path, e)
+                # For IGNORE and WARN, we keep the directory node but skip its contents
                 return node
 
             for child in children:
@@ -278,7 +284,9 @@ class FileSystemTree:
         except (OSError, PermissionError) as e:
             if self.permission_action == PermissionAction.RAISE:
                 raise PermissionError(f"Error accessing {path}: {e}") from e
-            # For IGNORE, we keep the node but skip its contents
+            if self.permission_action == PermissionAction.WARN:
+                logger.warning("Skipping contents of %s: %s", relative_path or path, e)
+            # For IGNORE and WARN, we keep the node but skip its contents
         finally:
             if file_id is not None:
                 visited_inodes.discard(file_id)
