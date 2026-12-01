@@ -168,7 +168,7 @@ analyzer = StreamingDir2Text(
     output_format="json",
     tokenizer_model="gpt-4",
     follow_symlinks=False,  # Default behavior, don't follow symlinks
-    binary_action="ignore"  # How to handle binary files: "ignore", "warn", "encode", or "fail"
+    binary_action="ignore"  # How to handle binary files: "ignore", "raise", or "encode"
 )
 
 # Process content incrementally

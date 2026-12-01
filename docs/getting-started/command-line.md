@@ -181,12 +181,19 @@ Control how permission errors are handled:
 # Ignore permission errors (default)
 dir2text /path/to/project -P ignore
 
-# Show warnings but continue
+# Skip unreadable files and directories, with a warning on stderr for each
 dir2text /path/to/project -P warn
 
-# Stop on permission errors
+# Stop on permission errors (exit status 126)
 dir2text /path/to/project -P fail
 ```
+
+An unreadable file is checked before any of its output is written, so the output
+never ends inside a partial file entry.
+
+When the output file lies inside the scanned directory, whether named with `-o`
+or reached by redirecting stdout (`dir2text proj > proj/out.xml`), dir2text
+leaves it out of the tree and contents, so it never reads its own output back.
 
 ## Binary File Handling
 

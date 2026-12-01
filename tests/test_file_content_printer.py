@@ -14,6 +14,7 @@ from dir2text.exceptions import BinaryFileError
 from dir2text.file_content_printer import FileContentPrinter
 from dir2text.file_system_tree.binary_action import BinaryAction
 from dir2text.file_system_tree.file_system_tree import FileSystemTree
+from dir2text.file_system_tree.permission_action import PermissionAction
 from dir2text.output_strategies.json_strategy import JSONOutputStrategy
 from dir2text.output_strategies.xml_strategy import XMLOutputStrategy
 from dir2text.token_counter import CountResult
@@ -244,16 +245,23 @@ def test_file_not_found_error(mock_tree):
                 list(content_iter)
 
 
-def test_permission_error(temp_directory):
-    """Test handling of permission errors."""
-    # Create a file with no read permissions
-    with patch("builtins.open", side_effect=PermissionError("Permission denied")):
-        tree = FileSystemTree(str(temp_directory))
-        printer = FileContentPrinter(tree)
+def test_permission_error_ignored_by_default(temp_directory):
+    """With the default IGNORE action, files that cannot be opened are skipped."""
+    tree = FileSystemTree(str(temp_directory))
+    printer = FileContentPrinter(tree)
 
-        with pytest.raises(OSError):
-            for _, _, content_iter in printer.yield_file_contents():
-                list(content_iter)
+    with patch("builtins.open", side_effect=PermissionError("Permission denied")):
+        assert list(printer.yield_file_contents()) == []
+
+
+def test_permission_error_raised_with_raise_action(temp_directory):
+    """With the RAISE action, a file that cannot be opened raises PermissionError."""
+    tree = FileSystemTree(str(temp_directory), permission_action=PermissionAction.RAISE)
+    printer = FileContentPrinter(tree)
+
+    with patch("builtins.open", side_effect=PermissionError("Permission denied")), pytest.raises(PermissionError):
+        for _, _, content_iter in printer.yield_file_contents():
+            list(content_iter)
 
 
 def test_get_output_file_extension():

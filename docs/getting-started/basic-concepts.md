@@ -77,7 +77,8 @@ Content processing features:
 
 - Stream-based processing
 - Proper escaping for output format
-- UTF-8 encoding
+- UTF-8 encoding (bytes that are not valid UTF-8 are replaced with U+FFFD)
+- Well-formed XML (characters XML 1.0 forbids, such as NUL, become U+FFFD)
 - Constant memory usage
 
 ## Symbolic Link Handling
@@ -289,7 +290,7 @@ Key features:
 
 ## Permission Handling
 
-dir2text provides two permission handling modes:
+dir2text provides three permission handling modes:
 
 ```python
 from dir2text import FileSystemTree
@@ -307,6 +308,13 @@ tree = FileSystemTree(
     permission_action=PermissionAction.IGNORE
 )
 
+# Skip inaccessible items and log a warning on the "dir2text" logger
+tree = FileSystemTree(
+    "/path/to/project",
+    exclusion_rules=rules,
+    permission_action=PermissionAction.WARN
+)
+
 # Raise permission errors
 tree = FileSystemTree(
     "/path/to/project",
@@ -318,7 +326,12 @@ tree = FileSystemTree(
 Behaviors:
 
 - IGNORE: Skip inaccessible items
+- WARN: Skip inaccessible items and log a warning for each
 - RAISE: Stop on permission errors
+
+The action applies to directories that cannot be listed and to files that cannot
+be read. A file is checked before any of its output is written, so a skipped or
+failing file never leaves a partial entry behind.
 
 ## Common Usage Patterns
 

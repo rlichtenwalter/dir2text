@@ -6,6 +6,7 @@ for reading files while maintaining memory-efficient streaming behavior.
 """
 
 import base64
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,12 +15,15 @@ from .exceptions import BinaryFileError
 from .file_system_tree.binary_action import BinaryAction
 from .file_system_tree.binary_detector import is_binary_file
 from .file_system_tree.file_system_tree import FileSystemTree
+from .file_system_tree.permission_action import PermissionAction
 from .io.chunked_file_reader import ChunkedFileReader
 from .output_strategies.base_strategy import OutputStrategy
 from .output_strategies.json_strategy import JSONOutputStrategy
 from .output_strategies.xml_strategy import XMLOutputStrategy
 from .token_counter import TokenCounter
 from .types import PathType
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -440,6 +444,11 @@ class FileContentPrinter:
         try:
             # Process regular files
             for file_path, relative_path in self.fs_tree.iterate_files():
+                # Apply the permission action before anything is written for this file,
+                # so an unreadable file never leaves a partial element in the output.
+                if not self._is_readable(file_path, relative_path):
+                    continue
+
                 # Create FileInfo with single binary detection
                 file_info = self._create_file_info(file_path, relative_path)
 
@@ -463,9 +472,41 @@ class FileContentPrinter:
 
                     yield abs_path, rel_path, symlink_iterator()
 
+        except PermissionError:
+            # Raised under PermissionAction.RAISE; keep its type so callers can act on it.
+            raise
         except OSError as e:
             # Add context to filesystem iteration errors
             raise OSError(f"Failed to iterate directory structure: {e!s}") from e
+
+    def _is_readable(self, file_path: str, relative_path: str) -> bool:
+        """Check that a file can be opened, applying the tree's permission action.
+
+        Args:
+            file_path: Absolute path to the file.
+            relative_path: Path relative to the root directory, for messages.
+
+        Returns:
+            True if the file can be opened; False if it cannot and the permission
+            action is IGNORE or WARN (WARN also logs a warning).
+
+        Raises:
+            PermissionError: If the file cannot be opened and the action is RAISE.
+        """
+        try:
+            with open(file_path, "rb"):
+                return True
+        except PermissionError as e:
+            action = self.fs_tree.permission_action
+            if action == PermissionAction.RAISE:
+                raise PermissionError(f"Access denied to '{relative_path}': {e.strerror}") from e
+            if action == PermissionAction.WARN:
+                logger.warning("Skipping file %s: %s", relative_path, e.strerror)
+            return False
+        except OSError:
+            # Not a permission problem (e.g. the file vanished after the scan): let the
+            # read itself report it with its usual context.
+            return True
 
     def get_output_file_extension(self) -> str:
         """Get the appropriate file extension for the current output format.

@@ -5,9 +5,32 @@ ensuring proper XML structure and escaping while enforcing that metadata
 attributes like token counts must appear in opening tags.
 """
 
-from xml.sax.saxutils import escape as xml_escape
+import re
+from xml.sax.saxutils import escape
 
 from .base_strategy import OutputStrategy
+
+# Characters outside the XML 1.0 Char production (control characters other than tab,
+# newline and carriage return, surrogates, U+FFFE and U+FFFF). They are not allowed
+# even as character references, so they cannot be escaped, only replaced.
+_XML_ILLEGAL_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def xml_escape(text: str, entities: dict[str, str] | None = None) -> str:
+    """Escape text for XML and replace characters XML 1.0 forbids with U+FFFD.
+
+    Args:
+        text: The text to escape.
+        entities: Extra replacements passed to ``xml.sax.saxutils.escape``.
+
+    Returns:
+        Text that is well-formed as XML character data or attribute content.
+
+    Example:
+        >>> xml_escape("a < b" + chr(0)) == "a &lt; b" + chr(0xFFFD)
+        True
+    """
+    return escape(_XML_ILLEGAL_CHARS.sub("\ufffd", text), entities or {})
 
 
 class XMLOutputStrategy(OutputStrategy):
@@ -29,7 +52,9 @@ class XMLOutputStrategy(OutputStrategy):
     The content_type attribute indicates whether the file contains "text" or "binary" content.
     The tokens attribute is optional and only included when token counting is enabled.
     All content is properly XML-escaped using xml.sax.saxutils.escape to ensure valid XML
-    output even with special characters in file paths or content.
+    output even with special characters in file paths or content. Characters that XML 1.0
+    does not allow at all (most control characters, such as the NUL bytes of UTF-16 text
+    read as UTF-8) are replaced with U+FFFD.
 
     Due to XML syntax requirements, any metadata attributes (including token counts)
     must be specified in the opening tag. The strategy enforces this by requiring
