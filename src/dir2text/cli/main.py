@@ -44,6 +44,7 @@ import argparse
 import importlib.util
 import logging
 import os
+import stat
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -96,28 +97,39 @@ class _OutputFileExclusionRules(BaseExclusionRules):
 
     Without this, a second run with ``-o`` pointing inside the scanned directory
     would find the output file, truncate it, and then read it back while writing
-    to it, growing it without bound.
+    to it, growing it without bound. The same holds for stdout redirected into the
+    scanned directory (``dir2text proj > proj/out.xml``).
 
     The file is matched by device and inode when it already exists, which also
     catches it under another name (a hard link, or a followed symlink), and by its
     resolved path otherwise.
     """
 
-    def __init__(self, output_file: Path, root_dir: Path, follow_symlinks: bool) -> None:
+    def __init__(
+        self,
+        root_dir: Path,
+        follow_symlinks: bool,
+        *,
+        output_file: Path | None = None,
+        output_id: tuple[int, int] | None = None,
+    ) -> None:
+        """Exclude ``output_file`` (an ``-o`` path) or the file with ``output_id`` (device, inode)."""
         self._root_dir = root_dir
         self._follow_symlinks = follow_symlinks
-        self._output_path = output_file.resolve()
-        try:
-            stat_result = os.stat(output_file)
-            self._output_id: tuple[int, int] | None = (stat_result.st_dev, stat_result.st_ino)
-        except OSError:
-            self._output_id = None
+        self._output_path = output_file.resolve() if output_file is not None else None
+        self._output_id = output_id
+        if output_id is None and output_file is not None:
+            try:
+                stat_result = os.stat(output_file)
+                self._output_id = (stat_result.st_dev, stat_result.st_ino)
+            except OSError:
+                self._output_id = None
 
     def exclude(self, path: str) -> bool:
         """Return True if ``path``, relative to the scanned directory, is the output file."""
         candidate = self._root_dir / path.rstrip("/")
         if self._output_id is None:
-            return candidate.resolve() == self._output_path
+            return self._output_path is not None and candidate.resolve() == self._output_path
         try:
             stat_result = os.stat(candidate, follow_symlinks=self._follow_symlinks)
         except OSError:
@@ -127,6 +139,17 @@ class _OutputFileExclusionRules(BaseExclusionRules):
     def has_rules(self) -> bool:
         """Return True: this rule always excludes the one output file."""
         return True
+
+
+def _regular_file_id(fd: int) -> tuple[int, int] | None:
+    """Return (device, inode) of ``fd`` if it is a regular file, else None (pipe, tty, error)."""
+    try:
+        stat_result = os.fstat(fd)
+    except OSError:
+        return None
+    if not stat.S_ISREG(stat_result.st_mode):
+        return None
+    return (stat_result.st_dev, stat_result.st_ino)
 
 
 def _build_exclusion_rules(git_rules: GitIgnoreExclusionRules, args: argparse.Namespace) -> BaseExclusionRules | None:
@@ -175,13 +198,16 @@ def _build_exclusion_rules(git_rules: GitIgnoreExclusionRules, args: argparse.Na
             else:
                 raise
 
-    # Never read back the output file being written
+    # Never read back the output file being written: the -o file, or a regular
+    # file that stdout is redirected to.
+    root_dir = Path(args.directory)
+    follow_symlinks = bool(getattr(args, "follow_symlinks", False))
     if getattr(args, "output", None):
-        rules_list.append(
-            _OutputFileExclusionRules(
-                Path(args.output), Path(args.directory), follow_symlinks=bool(getattr(args, "follow_symlinks", False))
-            )
-        )
+        rules_list.append(_OutputFileExclusionRules(root_dir, follow_symlinks, output_file=Path(args.output)))
+    else:
+        stdout_id = _regular_file_id(sys.stdout.fileno())
+        if stdout_id is not None:
+            rules_list.append(_OutputFileExclusionRules(root_dir, follow_symlinks, output_id=stdout_id))
 
     # Return appropriate rules object based on what we found
     if len(rules_list) == 0:

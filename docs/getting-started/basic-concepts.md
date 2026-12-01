@@ -78,6 +78,7 @@ Content processing features:
 - Stream-based processing
 - Proper escaping for output format
 - UTF-8 encoding (bytes that are not valid UTF-8 are replaced with U+FFFD)
+- Well-formed XML (characters XML 1.0 forbids, such as NUL, become U+FFFD)
 - Constant memory usage
 
 ## Symbolic Link Handling

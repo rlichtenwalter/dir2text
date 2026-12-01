@@ -96,3 +96,24 @@ def test_complete_file_output():
     expected = '<file path="test.py" content_type="text" tokens="100">\ndef test():\n    print("Hello")</file>\n'
 
     assert "".join(output) == expected
+
+
+@pytest.mark.parametrize("char", ["\x00", "\x01", "\x08", "\x0b", "\x0c", "\x1f", "￾", "￿", "\ud800"])
+def test_format_content_replaces_xml_illegal_characters(char):
+    """Characters XML 1.0 forbids (even as character references) become U+FFFD."""
+    strategy = XMLOutputStrategy()
+    assert strategy.format_content(f"a{char}b") == "a�b"
+
+
+def test_format_content_keeps_legal_whitespace_and_unicode():
+    """Tab, newline, carriage return and ordinary non-ASCII text pass through."""
+    strategy = XMLOutputStrategy()
+    text = "a\tb\nc\rd café 世 \U0001f600"
+    assert strategy.format_content(text) == text
+
+
+def test_paths_with_xml_illegal_characters_are_replaced():
+    """File and symlink paths are sanitized as well as content."""
+    strategy = XMLOutputStrategy()
+    assert strategy.format_start("bad\x01name.txt") == '<file path="bad�name.txt" content_type="text">\n'
+    assert "\x02" not in strategy.format_symlink("link\x02", "target\x03")

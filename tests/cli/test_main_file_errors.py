@@ -173,3 +173,50 @@ def test_non_utf8_text_file_is_output_well_formed(tmp_path: Path):
     assert "caf� au lait" in content
     assert "ok" in content
     assert_file_elements_balanced(content)
+
+
+def test_stdout_redirected_into_scanned_directory_is_excluded(tmp_path: Path):
+    """``dir2text proj > proj/out.xml`` leaves its own output file out.
+
+    ``--no-contents`` keeps this safe should the exclusion regress (see above);
+    the end-to-end run with contents is in tests/integration/test_cli.py.
+    """
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "a.txt").write_text("alpha\n")
+    output = project / "out.xml"
+
+    # The CLI writes to sys.stdout's file descriptor, as a shell redirection sets it up.
+    with output.open("w") as redirected, patch("sys.stdout", redirected):
+        status = run_main([str(project), "--no-contents"])
+
+    content = output.read_text()
+    assert status == 0
+    assert "a.txt" in content
+    assert "out.xml" not in content
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "café\n".encode("utf-16"),  # with BOM
+        "café\n".encode("utf-16-le"),  # without BOM
+        b"bell\x07 and form feed\x0c\n",
+    ],
+    ids=["utf16-bom", "utf16-no-bom", "control-chars"],
+)
+def test_xml_output_is_well_formed(tmp_path: Path, data: bytes):
+    """XML output parses whatever bytes a text-classed file holds."""
+    import xml.etree.ElementTree as ET
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "a.txt").write_bytes(data)
+    output = tmp_path / "out.xml"
+
+    status = run_main([str(project), "--no-tree", "-o", str(output)])
+
+    content = output.read_text(encoding="utf-8")
+    assert status == 0
+    root = ET.fromstring(f"<root>{content}</root>")  # noqa: S314 - our own output, see above
+    assert [element.get("path") for element in root] == ["a.txt"]

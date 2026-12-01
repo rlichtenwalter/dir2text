@@ -346,6 +346,38 @@ def test_cli_output_file_inside_scanned_directory(tmp_path):
     assert output.stat().st_size < 10_000
 
 
+@pytest.mark.skipif(platform.system() == "Windows", reason="uses RLIMIT_FSIZE")
+def test_cli_stdout_redirected_into_scanned_directory(tmp_path):
+    """``dir2text proj > proj/out.xml`` terminates and leaves out.xml out of its output."""
+    import resource
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "a.txt").write_text("alpha\n")
+    output = project / "out.xml"
+
+    def limit_file_size():
+        # Bound the damage if the output file is read back while it is written.
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1_000_000, 1_000_000))
+
+    with output.open("w") as redirected:
+        result = subprocess.run(
+            [sys.executable, "-m", "dir2text.cli.main", str(project)],
+            stdout=redirected,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            preexec_fn=limit_file_size,
+            check=False,
+        )
+    assert result.returncode == 0, result.stderr
+
+    content = output.read_text()
+    assert "out.xml" not in content
+    assert '<file path="a.txt"' in content
+    assert output.stat().st_size < 10_000
+
+
 def test_cli_empty_directory(temp_empty_directory):
     """Test handling of an empty directory."""
     result = run_cli([str(temp_empty_directory)])

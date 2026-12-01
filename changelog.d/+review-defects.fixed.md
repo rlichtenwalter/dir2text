@@ -1,1 +1,1 @@
-Unreadable or non-UTF-8 files no longer abort runs, `-P warn` warns and continues, and `-o` inside the scanned directory is excluded
+Unreadable, non-UTF-8 or control-character files no longer abort runs or break XML, `-P warn` continues, and output files in the scanned directory are excluded
