@@ -102,7 +102,9 @@ class _OutputFileExclusionRules(BaseExclusionRules):
 
     The file is matched by device and inode when it already exists, which also
     catches it under another name (a hard link, or a followed symlink), and by its
-    resolved path otherwise.
+    resolved path otherwise. When the file has a single hard link and symlinks are
+    not followed, it can only appear under its own path, so the match is a string
+    comparison with no system call per entry.
     """
 
     def __init__(
@@ -112,24 +114,59 @@ class _OutputFileExclusionRules(BaseExclusionRules):
         *,
         output_file: Path | None = None,
         output_id: tuple[int, int] | None = None,
+        output_path: str | None = None,
+        output_nlink: int | None = None,
     ) -> None:
-        """Exclude ``output_file`` (an ``-o`` path) or the file with ``output_id`` (device, inode)."""
-        self._root_dir = root_dir
+        """Exclude ``output_file`` (an ``-o`` path) or the file with ``output_id`` (device, inode).
+
+        ``output_path`` and ``output_nlink`` describe an already open output (stdout) whose
+        resolved path and hard link count are known.
+        """
+        self._root_dir = os.fspath(root_dir)
         self._follow_symlinks = follow_symlinks
-        self._output_path = output_file.resolve() if output_file is not None else None
+        self._output_path = os.path.realpath(output_file) if output_file is not None else output_path
         self._output_id = output_id
+        self._output_nlink = output_nlink
         if output_id is None and output_file is not None:
             try:
                 stat_result = os.stat(output_file)
                 self._output_id = (stat_result.st_dev, stat_result.st_ino)
+                self._output_nlink = stat_result.st_nlink
             except OSError:
                 self._output_id = None
+                self._output_nlink = 1  # not created yet: it will be created with one link
+        self._relative_path: str | None = None
+        self._outside_root = False
+        output = self._output_path
+        if output is not None and self._path_is_exact():
+            root_prefix = os.path.realpath(self._root_dir).rstrip(os.sep) + os.sep
+            if output.startswith(root_prefix):
+                self._relative_path = output[len(root_prefix) :].replace(os.sep, "/")
+            else:
+                self._outside_root = True
+
+    def _path_is_exact(self) -> bool:
+        """Return True if the output can appear in the scan only under its resolved path."""
+        return (
+            self._output_nlink == 1
+            and not self._follow_symlinks
+            # Case-insensitive filesystems can name one file by several spellings.
+            and sys.platform not in ("darwin", "win32", "cygwin")
+        )
+
+    def can_appear_in_scan(self) -> bool:
+        """Return False if the output file provably cannot be found in the scan."""
+        return not self._outside_root
 
     def exclude(self, path: str) -> bool:
         """Return True if ``path``, relative to the scanned directory, is the output file."""
-        candidate = self._root_dir / path.rstrip("/")
+        if self._relative_path is not None:
+            if os.sep != "/":
+                path = path.replace(os.sep, "/")
+            return path.rstrip("/") == self._relative_path
+        candidate = os.path.join(self._root_dir, path.rstrip("/"))
         if self._output_id is None:
-            return self._output_path is not None and candidate.resolve() == self._output_path
+            return self._output_path is not None and os.path.realpath(candidate) == self._output_path
         try:
             stat_result = os.stat(candidate, follow_symlinks=self._follow_symlinks)
         except OSError:
@@ -150,6 +187,17 @@ def _regular_file_id(fd: int) -> tuple[int, int] | None:
     if not stat.S_ISREG(stat_result.st_mode):
         return None
     return (stat_result.st_dev, stat_result.st_ino)
+
+
+def _fd_path(fd: int) -> str | None:
+    """Return the resolved path of the open file ``fd`` on Linux, or None if it cannot be had."""
+    try:
+        target = os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        return None
+    if not os.path.isabs(target) or target.endswith(" (deleted)"):
+        return None
+    return os.path.realpath(target)
 
 
 def _build_exclusion_rules(git_rules: GitIgnoreExclusionRules, args: argparse.Namespace) -> BaseExclusionRules | None:
@@ -202,12 +250,22 @@ def _build_exclusion_rules(git_rules: GitIgnoreExclusionRules, args: argparse.Na
     # file that stdout is redirected to.
     root_dir = Path(args.directory)
     follow_symlinks = bool(getattr(args, "follow_symlinks", False))
+    output_rule: _OutputFileExclusionRules | None = None
     if getattr(args, "output", None):
-        rules_list.append(_OutputFileExclusionRules(root_dir, follow_symlinks, output_file=Path(args.output)))
+        output_rule = _OutputFileExclusionRules(root_dir, follow_symlinks, output_file=Path(args.output))
     else:
-        stdout_id = _regular_file_id(sys.stdout.fileno())
+        stdout_fd = sys.stdout.fileno()
+        stdout_id = _regular_file_id(stdout_fd)
         if stdout_id is not None:
-            rules_list.append(_OutputFileExclusionRules(root_dir, follow_symlinks, output_id=stdout_id))
+            output_rule = _OutputFileExclusionRules(
+                root_dir,
+                follow_symlinks,
+                output_id=stdout_id,
+                output_path=_fd_path(stdout_fd),
+                output_nlink=os.fstat(stdout_fd).st_nlink,
+            )
+    if output_rule is not None and output_rule.can_appear_in_scan():
+        rules_list.append(output_rule)
 
     # Return appropriate rules object based on what we found
     if len(rules_list) == 0:
