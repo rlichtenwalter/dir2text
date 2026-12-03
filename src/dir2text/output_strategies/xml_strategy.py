@@ -15,6 +15,21 @@ from .base_strategy import OutputStrategy
 # even as character references, so they cannot be escaped, only replaced.
 _XML_ILLEGAL_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
+# The C0 controls that XML 1.0 forbids, as bytes for the Latin-1 fast check below.
+_C0_ILLEGAL = bytes([*range(0x00, 0x09), 0x0B, 0x0C, *range(0x0E, 0x20)])
+
+
+def _replace_illegal(text: str) -> str:
+    """Replace characters XML 1.0 forbids with U+FFFD, running the regex only when needed."""
+    try:
+        raw = text.encode("latin-1")  # memcpy-speed for ASCII and Latin-1 text
+    except UnicodeEncodeError:
+        return _XML_ILLEGAL_CHARS.sub("\ufffd", text)
+    # Latin-1 text cannot hold surrogates, U+FFFE or U+FFFF, so only C0 controls matter.
+    if len(raw.translate(None, _C0_ILLEGAL)) == len(raw):
+        return text
+    return _XML_ILLEGAL_CHARS.sub("\ufffd", text)
+
 
 def xml_escape(text: str, entities: dict[str, str] | None = None) -> str:
     """Escape text for XML and replace characters XML 1.0 forbids with U+FFFD.
@@ -30,7 +45,7 @@ def xml_escape(text: str, entities: dict[str, str] | None = None) -> str:
         >>> xml_escape("a < b" + chr(0)) == "a &lt; b" + chr(0xFFFD)
         True
     """
-    return escape(_XML_ILLEGAL_CHARS.sub("\ufffd", text), entities or {})
+    return escape(_replace_illegal(text), entities or {})
 
 
 class XMLOutputStrategy(OutputStrategy):

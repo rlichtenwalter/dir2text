@@ -9,6 +9,7 @@ element behind.
 import logging
 import os
 import platform
+from collections.abc import Generator
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,9 @@ def locked_dir(tmp_path: Path):
 
 def collect(printer: FileContentPrinter) -> dict[str, str]:
     """Return each yielded file's relative path mapped to its formatted output."""
-    return {rel: "".join(chunks) for _abs, rel, chunks in printer.yield_file_contents()}
+    outputs = {rel: "".join(chunks) for _abs, rel, chunks in printer.yield_file_contents()}
+    # An unreadable file still yields its tuple, with an iterator that produces nothing.
+    return {rel: out for rel, out in outputs.items() if out}
 
 
 def test_permission_action_warn_value():
@@ -81,7 +84,7 @@ def test_unreadable_file_raise_happens_before_start_tag(unreadable_file_dir):
         for _abs, rel, chunks in printer.yield_file_contents():
             seen.append(rel)
             "".join(chunks)
-    assert seen == ["a.txt"]
+    assert seen == ["a.txt", "b.txt"]  # b.txt's iterator raises before producing anything
 
 
 def test_locked_directory_warn_logs_and_keeps_node(locked_dir, caplog):
@@ -98,3 +101,58 @@ def test_streaming_dir2text_accepts_warn_string(locked_dir):
     """The documented ``permission_action="warn"`` is accepted by the library."""
     analyzer = StreamingDir2Text(locked_dir, permission_action="warn")
     assert "seen" in "".join(analyzer.stream_contents())
+
+
+@pytest.mark.parametrize("action", [PermissionAction.IGNORE, PermissionAction.WARN])
+def test_unreadable_file_leaves_no_trace_in_streamed_contents(unreadable_file_dir, tmp_path_factory, action):
+    """The streamed contents equal those of a tree without the unreadable file: no element, no separator."""
+    skipped = "".join(StreamingDir2Text(unreadable_file_dir, permission_action=action).stream_contents())
+    other = tmp_path_factory.mktemp("without_b")
+    (other / "a.txt").write_text("alpha\n")
+    (other / "c.txt").write_text("charlie\n")
+    expected = "".join(StreamingDir2Text(other).stream_contents())
+    assert skipped == expected
+    assert "b.txt" not in skipped
+
+
+@pytest.mark.parametrize("action", [PermissionAction.IGNORE, PermissionAction.WARN])
+def test_unreadable_file_iterator_yields_nothing(unreadable_file_dir, action):
+    """An unreadable file still gets a tuple, whose iterator yields nothing."""
+    printer = FileContentPrinter(FileSystemTree(unreadable_file_dir, permission_action=action))
+    items = {rel: list(chunks) for _abs, rel, chunks in printer.yield_file_contents()}
+    assert sorted(items) == ["a.txt", "b.txt", "c.txt"]
+    assert items["b.txt"] == []
+
+
+def test_unreadable_binary_file_is_skipped_when_encoding(tmp_path):
+    """An unreadable binary file under ENCODE follows the permission action too."""
+    from dir2text.file_system_tree.binary_action import BinaryAction
+
+    (tmp_path / "a.txt").write_text("alpha\n")
+    binary = tmp_path / "img.png"
+    binary.write_bytes(b"\x89PNG\r\n")
+    binary.chmod(0)
+    try:
+        ignored = FileContentPrinter(FileSystemTree(tmp_path), binary_action=BinaryAction.ENCODE)
+        assert {rel: "".join(c) for _a, rel, c in ignored.yield_file_contents()}["img.png"] == ""
+        raising = FileContentPrinter(
+            FileSystemTree(tmp_path, permission_action=PermissionAction.RAISE), binary_action=BinaryAction.ENCODE
+        )
+        with pytest.raises(PermissionError, match=r"img\.png"):
+            for _a, _rel, chunks in raising.yield_file_contents():
+                "".join(chunks)
+    finally:
+        binary.chmod(0o644)
+
+
+def test_file_handle_is_closed_when_consumer_closes_generator(tmp_path):
+    """Closing a content iterator early closes the file opened before its start tag."""
+    (tmp_path / "a.txt").write_text("alpha\n" * 10)
+    printer = FileContentPrinter(FileSystemTree(tmp_path))
+    ((_abs, _rel, chunks),) = list(printer.yield_file_contents())
+    assert isinstance(chunks, Generator)
+    next(chunks)  # the start tag: the file is open now
+    open_fds = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else None
+    chunks.close()
+    if open_fds is not None:
+        assert len(os.listdir("/proc/self/fd")) == open_fds - 1

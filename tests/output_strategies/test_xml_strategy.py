@@ -117,3 +117,69 @@ def test_paths_with_xml_illegal_characters_are_replaced():
     strategy = XMLOutputStrategy()
     assert strategy.format_start("bad\x01name.txt") == '<file path="bad�name.txt" content_type="text">\n'
     assert "\x02" not in strategy.format_symlink("link\x02", "target\x03")
+
+
+_ILLEGAL_C0 = [chr(c) for c in (*range(0x00, 0x09), 0x0B, 0x0C, *range(0x0E, 0x20))]
+
+
+def _reference_replace(text: str) -> str:
+    """The plain regex replacement the fast check must stay equivalent to."""
+    from dir2text.output_strategies.xml_strategy import _XML_ILLEGAL_CHARS
+
+    return _XML_ILLEGAL_CHARS.sub("�", text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "plain ascii text\twith\ttabs\r\nand newlines\n" * 5,
+        "café naïve ÿ latin one " * 5,
+        "日本語のテキスト CJK text\n" * 5,
+        "",
+    ],
+    ids=["ascii", "latin1", "cjk", "empty"],
+)
+def test_replace_illegal_clean_text_is_unchanged(text):
+    """Clean text is returned as is, matching the regex."""
+    from dir2text.output_strategies.xml_strategy import _replace_illegal
+
+    assert _replace_illegal(text) == _reference_replace(text) == text
+
+
+@pytest.mark.parametrize("char", _ILLEGAL_C0, ids=[f"U+{ord(c):04X}" for c in _ILLEGAL_C0])
+def test_replace_illegal_each_c0_control(char):
+    """Each illegal C0 control is replaced by U+FFFD, alone and inside ASCII, Latin-1 and CJK text."""
+    from dir2text.output_strategies.xml_strategy import _replace_illegal
+
+    for text in (char, f"a{char}b", f"café{char}ÿ", f"日{char}本"):
+        assert _replace_illegal(text) == _reference_replace(text)
+        assert char not in _replace_illegal(text)
+    assert _replace_illegal(char) == "�"
+
+
+@pytest.mark.parametrize("char", ["￾", "￿", "\ud800", "\udfff"], ids=["fffe", "ffff", "lone-hi", "lone-lo"])
+def test_replace_illegal_noncharacters_and_surrogates(char):
+    """U+FFFE, U+FFFF and lone surrogates are replaced, as the regex does."""
+    from dir2text.output_strategies.xml_strategy import _replace_illegal
+
+    for text in (char, f"a{char}b", f"café{char}"):
+        assert _replace_illegal(text) == _reference_replace(text)
+        assert _replace_illegal(text).count("�") == 1
+
+
+def test_replace_illegal_allowed_whitespace_kept():
+    """Tab, newline and carriage return are legal and survive."""
+    from dir2text.output_strategies.xml_strategy import _replace_illegal
+
+    assert _replace_illegal("a\tb\nc\rd") == "a\tb\nc\rd"
+
+
+def test_xml_escape_equivalent_to_regex_then_escape():
+    """The public xml_escape matches regex replacement followed by saxutils.escape."""
+    from xml.sax.saxutils import escape
+
+    from dir2text.output_strategies.xml_strategy import xml_escape
+
+    for text in ("a < b & c", "x\x00<y>日￾", "café \x1f &", "\ud800"):
+        assert xml_escape(text) == escape(_reference_replace(text), {})
+    assert xml_escape('say "hi"\x01', {'"': "&quot;"}) == "say &quot;hi&quot;�"
