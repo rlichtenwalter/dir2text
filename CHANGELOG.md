@@ -15,10 +15,10 @@ No changes yet.
 - Bump pre-commit hook markdownlint-cli2 0.24.1 → 0.24.2; bump ruff 0.17.5 → 0.17.6
 - Refresh locked dependency versions (lock file maintenance)
 - `make publish` is now idempotent: a retry skips files PyPI already holds byte for byte, and a changed file under a published version fails before any upload.
+- XML output is roughly 10% slower on ASCII text and 23% slower on non-Latin text than 3.6.0, the cost of the corrected control-character escaping.
 
 ### Fixed
 
-- Faster XML escaping of large files and no per-entry filesystem calls for an output file outside the scanned directory; output is unchanged.
 - Unreadable, non-UTF-8 or control-character files no longer abort runs or break XML, `-P warn` continues, and output files in the scanned directory are excluded
 
 ## [3.6.0] - 2026-11-20
