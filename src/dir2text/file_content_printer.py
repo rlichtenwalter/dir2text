@@ -7,9 +7,11 @@ for reading files while maintaining memory-efficient streaming behavior.
 
 import base64
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
+from typing import TypeVar
 
 from .exceptions import BinaryFileError
 from .file_system_tree.binary_action import BinaryAction
@@ -24,6 +26,8 @@ from .token_counter import TokenCounter
 from .types import PathType
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -259,35 +263,42 @@ class FileContentPrinter:
         """
         path_obj = Path(file_path)
 
-        # For binary files, we count tokens for the base64-encoded content
-        # This ensures consistent token counting behavior across all file types
-        token_count = None
+        # Open first, so a permission problem is handled before anything is yielded.
+        file = self._open_or_apply_permission_action(
+            partial(open, path_obj, "rb"), relative_path, f"Failed to read binary file '{relative_path}'"
+        )
+        if file is None:
+            return
 
-        # Pre-count tokens when the strategy needs them in the start tag.
-        # Track whether we pre-counted to avoid double-counting in the streaming loop.
-        pre_counted = False
-        if (
-            self.tokenizer is not None
-            and self.tokenizer.get_total_tokens() is not None
-            and self.output_strategy.requires_tokens_in_start
-        ):
-            token_count = self._count_binary_file_tokens(path_obj, relative_path)
-            pre_counted = True
+        with file:
+            # For binary files, we count tokens for the base64-encoded content
+            # This ensures consistent token counting behavior across all file types
+            token_count = None
 
-        yield self.output_strategy.format_start(relative_path + " [binary]", "binary", token_count)
+            # Pre-count tokens when the strategy needs them in the start tag.
+            # Track whether we pre-counted to avoid double-counting in the streaming loop.
+            pre_counted = False
+            if (
+                self.tokenizer is not None
+                and self.tokenizer.get_total_tokens() is not None
+                and self.output_strategy.requires_tokens_in_start
+            ):
+                token_count = self._count_binary_file_tokens(path_obj, relative_path)
+                pre_counted = True
 
-        # Initialize streaming token counting if not requiring tokens in start
-        if self.tokenizer is not None and not self.output_strategy.requires_tokens_in_start:
-            token_count = 0
+            yield self.output_strategy.format_start(relative_path + " [binary]", "binary", token_count)
 
-        try:
-            # Use base64-aligned chunk size for cleaner intermediate encoding
-            # 65535 = 21845 * 3, ensuring each chunk (except possibly the last)
-            # encodes without padding. While base64 processes each chunk as a unit
-            # regardless of alignment, this eliminates unnecessary padding in
-            # intermediate chunks, following base64 streaming best practices.
-            chunk_size = 65535
-            with open(path_obj, "rb") as file:
+            # Initialize streaming token counting if not requiring tokens in start
+            if self.tokenizer is not None and not self.output_strategy.requires_tokens_in_start:
+                token_count = 0
+
+            try:
+                # Use base64-aligned chunk size for cleaner intermediate encoding
+                # 65535 = 21845 * 3, ensuring each chunk (except possibly the last)
+                # encodes without padding. While base64 processes each chunk as a unit
+                # regardless of alignment, this eliminates unnecessary padding in
+                # intermediate chunks, following base64 streaming best practices.
+                chunk_size = 65535
                 while True:
                     binary_chunk = file.read(chunk_size)
                     if not binary_chunk:
@@ -305,9 +316,9 @@ class FileContentPrinter:
 
                     yield formatted_chunk
 
-        except OSError as e:
-            # Add context to OS-level errors
-            raise OSError(f"Failed to read binary file '{relative_path}': {e!s}") from e
+            except OSError as e:
+                # Add context to OS-level errors
+                raise OSError(f"Failed to read binary file '{relative_path}': {e!s}") from e
 
         # Output end tag with token count if available (mirrors text file behavior)
         if (
@@ -371,28 +382,37 @@ class FileContentPrinter:
                 yield from self._yield_wrapped_binary_content(str(file_info.path), file_info.relative_path)
                 return
 
-        # Proceed with text file handling
-        token_count = None
+        # Open first, so a permission problem is handled before anything is yielded.
+        file = self._open_or_apply_permission_action(
+            partial(open, file_info.path, encoding=self.encoding, errors=self.errors),
+            file_info.relative_path,
+            f"Failed to read '{file_info.relative_path}'",
+        )
+        if file is None:
+            return
 
-        # Pre-count tokens when the strategy needs them in the start tag.
-        # Track whether we pre-counted to avoid double-counting in the streaming loop.
-        pre_counted = False
-        if (
-            self.tokenizer is not None
-            and self.tokenizer.get_total_tokens() is not None
-            and self.output_strategy.requires_tokens_in_start
-        ):
-            token_count = self._count_file_tokens(file_info.path, file_info.relative_path)
-            pre_counted = True
+        with file:
+            # Proceed with text file handling
+            token_count = None
 
-        # Output start tag with token count if available
-        yield self.output_strategy.format_start(file_info.relative_path, "text", token_count)
+            # Pre-count tokens when the strategy needs them in the start tag.
+            # Track whether we pre-counted to avoid double-counting in the streaming loop.
+            pre_counted = False
+            if (
+                self.tokenizer is not None
+                and self.tokenizer.get_total_tokens() is not None
+                and self.output_strategy.requires_tokens_in_start
+            ):
+                token_count = self._count_file_tokens(file_info.path, file_info.relative_path)
+                pre_counted = True
 
-        if self.tokenizer is not None and not self.output_strategy.requires_tokens_in_start:
-            token_count = 0
+            # Output start tag with token count if available
+            yield self.output_strategy.format_start(file_info.relative_path, "text", token_count)
 
-        try:
-            with open(file_info.path, encoding=self.encoding, errors=self.errors) as file:
+            if self.tokenizer is not None and not self.output_strategy.requires_tokens_in_start:
+                token_count = 0
+
+            try:
                 reader = ChunkedFileReader(file)
                 for chunk in reader:
                     formatted_chunk = self.output_strategy.format_content(chunk)
@@ -407,9 +427,9 @@ class FileContentPrinter:
 
                     yield formatted_chunk
 
-        except OSError as e:
-            # Add context to OS-level errors
-            raise OSError(f"Failed to read '{file_info.relative_path}': {e!s}") from e
+            except OSError as e:
+                # Add context to OS-level errors
+                raise OSError(f"Failed to read '{file_info.relative_path}': {e!s}") from e
 
         # Output end tag
         if (
@@ -432,7 +452,10 @@ class FileContentPrinter:
         Yields:
             Iterator[Tuple[str, str, Iterator[str]]]: Tuples of (absolute_path,
                 relative_path, content_iterator) where content_iterator yields formatted
-                chunks of the file's content.
+                chunks of the file's content. A file that cannot be opened for lack of
+                permission still gets a tuple: its iterator yields nothing under the
+                IGNORE and WARN permission actions (WARN also logs), and raises
+                PermissionError when iterated under RAISE.
 
         Raises:
             OSError: If there are errors reading files or accessing the filesystem.
@@ -444,11 +467,6 @@ class FileContentPrinter:
         try:
             # Process regular files
             for file_path, relative_path in self.fs_tree.iterate_files():
-                # Apply the permission action before anything is written for this file,
-                # so an unreadable file never leaves a partial element in the output.
-                if not self._is_readable(file_path, relative_path):
-                    continue
-
                 # Create FileInfo with single binary detection
                 file_info = self._create_file_info(file_path, relative_path)
 
@@ -479,34 +497,37 @@ class FileContentPrinter:
             # Add context to filesystem iteration errors
             raise OSError(f"Failed to iterate directory structure: {e!s}") from e
 
-    def _is_readable(self, file_path: str, relative_path: str) -> bool:
-        """Check that a file can be opened, applying the tree's permission action.
+    def _open_or_apply_permission_action(
+        self, opener: Callable[[], _T], relative_path: str, failure_message: str
+    ) -> _T | None:
+        """Open a file for streaming, applying the tree's permission action if access is denied.
+
+        Called before anything is yielded for the file. The caller skips the file when this
+        returns None.
 
         Args:
-            file_path: Absolute path to the file.
+            opener: Callable that opens the file and returns the handle.
             relative_path: Path relative to the root directory, for messages.
+            failure_message: Prefix of the OSError message for any other open failure.
 
         Returns:
-            True if the file can be opened; False if it cannot and the permission
-            action is IGNORE or WARN (WARN also logs a warning).
+            The open handle, or None if access was denied under IGNORE or WARN (WARN logs).
 
         Raises:
-            PermissionError: If the file cannot be opened and the action is RAISE.
+            PermissionError: If access is denied and the permission action is RAISE.
+            OSError: If the file cannot be opened for another reason.
         """
         try:
-            with open(file_path, "rb"):
-                return True
+            return opener()
         except PermissionError as e:
             action = self.fs_tree.permission_action
             if action == PermissionAction.RAISE:
                 raise PermissionError(f"Access denied to '{relative_path}': {e.strerror}") from e
             if action == PermissionAction.WARN:
                 logger.warning("Skipping file %s: %s", relative_path, e.strerror)
-            return False
-        except OSError:
-            # Not a permission problem (e.g. the file vanished after the scan): let the
-            # read itself report it with its usual context.
-            return True
+            return None
+        except OSError as e:
+            raise OSError(f"{failure_message}: {e!s}") from e
 
     def get_output_file_extension(self) -> str:
         """Get the appropriate file extension for the current output format.

@@ -7,7 +7,7 @@ class PermissionAction(StrEnum):
     """Action to take when a file or directory cannot be read for lack of permission.
 
     The action applies both to directories that cannot be listed during traversal and
-    to files that cannot be opened when their contents are streamed. A file is checked
+    to files that cannot be opened when their contents are streamed. A file is opened
     before any of its output is produced, so no action leaves a partial element behind.
 
     Values:

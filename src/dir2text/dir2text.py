@@ -366,14 +366,20 @@ class StreamingDir2Text:
         for _file_path, _relative_path, content_iter in self._content_printer.yield_file_contents():
             # Content chunks are counted inside FileContentPrinter via the shared
             # TokenCounter. Use _yield (not _count_and_yield) to avoid double-counting.
+            produced = False
             try:
                 for chunk in content_iter:
+                    produced = True
                     yield self._yield(chunk)
             except BinaryFileError as e:
                 if on_binary_file is not None:
                     on_binary_file(e)
                     continue
                 raise
+
+            # A file skipped for lack of permission produces nothing and gets no separator.
+            if not produced:
+                continue
 
             # Separator newline is not part of file content, so count it here
             yield self._count_and_yield("\n")

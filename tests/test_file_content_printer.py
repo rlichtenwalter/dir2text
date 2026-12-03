@@ -251,7 +251,9 @@ def test_permission_error_ignored_by_default(temp_directory):
     printer = FileContentPrinter(tree)
 
     with patch("builtins.open", side_effect=PermissionError("Permission denied")):
-        assert list(printer.yield_file_contents()) == []
+        outputs = ["".join(content_iter) for _, _, content_iter in printer.yield_file_contents()]
+    assert outputs
+    assert not any(outputs)
 
 
 def test_permission_error_raised_with_raise_action(temp_directory):
