@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 No changes yet.
 
+## [3.7.0] - 2026-12-03
+
+### Changed
+
+- Bump pre-commit hook markdownlint-cli2 0.24.1 → 0.24.2; bump ruff 0.17.5 → 0.17.6
+- Refresh locked dependency versions (lock file maintenance)
+- `make publish` is now idempotent: a retry skips files PyPI already holds byte for byte, and a changed file under a published version fails before any upload.
+
+### Fixed
+
+- Faster XML escaping of large files and no per-entry filesystem calls for an output file outside the scanned directory; output is unchanged.
+- Unreadable, non-UTF-8 or control-character files no longer abort runs or break XML, `-P warn` continues, and output files in the scanned directory are excluded
+
 ## [3.6.0] - 2026-11-20
 
 ### Changed
@@ -234,7 +247,8 @@ No changes yet.
 - Streaming architecture for large file support without high memory consumption
 - Feature-rich CLI exposing the bulk of API functionality
 
-[Unreleased]: https://github.com/rlichtenwalter/dir2text/compare/v3.6.0...main
+[Unreleased]: https://github.com/rlichtenwalter/dir2text/compare/v3.7.0...main
+[3.7.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.3.0...v3.4.0
