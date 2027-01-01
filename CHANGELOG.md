@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 No changes yet.
 
+## [3.7.1] - 2027-01-01
+
+### Changed
+
+- Bump pre-commit hooks: prettier 3.10.1 → 3.10.3, markdownlint-cli2 0.24.2 → 0.25.0; bump ruff 0.17.6 → 0.17.8
+- Refresh locked dependency versions (lock file maintenance)
+
+### Fixed
+
+- The output-exclusion tests now pass on macOS and cover the platforms with case-insensitive file systems.
+- XML output keeps tabs and line breaks in file paths and symlink targets, so names that differ only in whitespace stay distinct when parsed.
+
 ## [3.7.0] - 2026-12-03
 
 ### Changed
@@ -247,7 +259,8 @@ No changes yet.
 - Streaming architecture for large file support without high memory consumption
 - Feature-rich CLI exposing the bulk of API functionality
 
-[Unreleased]: https://github.com/rlichtenwalter/dir2text/compare/v3.7.0...main
+[Unreleased]: https://github.com/rlichtenwalter/dir2text/compare/v3.7.1...main
+[3.7.1]: https://github.com/rlichtenwalter/dir2text/compare/v3.7.0...v3.7.1
 [3.7.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.4.0...v3.5.0
