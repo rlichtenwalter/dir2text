@@ -41,12 +41,32 @@ def project(tmp_path: Path) -> Path:
     return proj
 
 
-def test_output_outside_root_installs_no_rule(project: Path, tmp_path: Path):
-    """An output file elsewhere cannot appear in the scan, so no rule is built."""
+def test_output_outside_root_installs_no_rule(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Where paths are case-sensitive, an output file elsewhere cannot appear in the scan, so no rule is built."""
+    monkeypatch.setattr(sys, "platform", "linux")
     output = tmp_path / "out.xml"
     assert build_rules(project, output) is None
     output.write_text("existing\n")
     assert build_rules(project, output) is None
+
+
+@pytest.mark.parametrize("platform_name", ["darwin", "win32", "cygwin"])
+def test_output_outside_root_keeps_rule_on_case_insensitive_platforms(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform_name: str
+):
+    """One file can have several spellings there, so the rule stays but excludes nothing in the scan."""
+    output = tmp_path / "out.xml"
+    output.write_text("existing\n")
+    monkeypatch.setattr(sys, "platform", platform_name)
+    rule = build_rules(project, output)
+    assert isinstance(rule, _OutputFileExclusionRules)
+    assert not rule.exclude("a.txt")
+    assert not rule.exclude("sub/b.txt")
+
+
+def test_output_outside_root_does_not_change_the_scan(project: Path, tmp_path: Path):
+    """Whether or not a rule is installed, every file in the scan is still printed."""
+    output = tmp_path / "out.xml"
     assert run_main([str(project), "-o", str(output)]) == 0
     assert "a.txt" in output.read_text()
 
