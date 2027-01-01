@@ -96,6 +96,10 @@ class XMLOutputStrategy(OutputStrategy):
         """Initialize the XML output strategy."""
         # Define XML entities mapping for proper escaping
         self._xml_entities = {
+            # Character references preserve whitespace during XML attribute normalization.
+            "\t": "&#9;",
+            "\n": "&#10;",
+            "\r": "&#13;",
             '"': "&quot;",
             "'": "&apos;",
         }
