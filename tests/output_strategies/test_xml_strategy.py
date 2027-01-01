@@ -32,6 +32,21 @@ def test_format_start():
     )
 
 
+def test_path_whitespace_round_trips(xml_strategy):
+    """XML parsers normalize literal attribute whitespace to spaces."""
+    import xml.etree.ElementTree as ET
+
+    path = "a\tb\nc\rd &#10;.txt"
+    target = "../" + path
+    file_xml = xml_strategy.format_start(path) + xml_strategy.format_end()
+    link_xml = xml_strategy.format_symlink(path, target)
+
+    assert ET.fromstring(file_xml).get("path") == path  # noqa: S314 - synthetic output
+    link = ET.fromstring(link_xml)  # noqa: S314 - synthetic output
+    assert link.get("path") == path
+    assert link.get("target") == target
+
+
 def test_format_content():
     """Test the format_content method with various inputs."""
     strategy = XMLOutputStrategy()
