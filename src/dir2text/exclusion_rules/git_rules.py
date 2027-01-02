@@ -1,5 +1,6 @@
 """Implementation of exclusion rules using .gitignore pattern syntax."""
 
+import re
 from collections.abc import Sequence
 from os import PathLike
 from pathlib import Path
@@ -10,6 +11,28 @@ from pathspec.patterns.gitignore.spec import GitIgnoreSpecPattern
 from dir2text.types import PathType
 
 from .base_rules import BaseExclusionRules
+
+# Named group that pathspec puts in its .gitignore expressions; see exclude_entry().
+_DIRECTORY_MARK = "ps_d"
+
+
+def _matches_itself(regex: re.Pattern[str], entry: str) -> bool:
+    """Return True if a pattern matches an entry, not merely a directory above it.
+
+    Args:
+        regex: Expression that pathspec compiled from a .gitignore pattern.
+        entry: Path to check, with a trailing slash for a directory.
+    """
+    for match in regex.finditer(entry):
+        # The mark is the slash after the directory that the pattern matched.
+        slash = match.end(_DIRECTORY_MARK) if _DIRECTORY_MARK in regex.groupindex else -1
+        if slash != -1:
+            if slash == len(entry):
+                return True
+        elif match.end() < len(entry) or not entry.endswith("/"):
+            # Otherwise "src/**" has matched "src/" itself rather than something in it.
+            return True
+    return False
 
 
 class GitIgnoreExclusionRules(BaseExclusionRules):
@@ -130,6 +153,43 @@ class GitIgnoreExclusionRules(BaseExclusionRules):
             >>> os.unlink(f.name)
         """
         return self.spec.match_file(path)
+
+    def exclude_entry(self, path: str, is_dir: bool) -> bool:
+        """Check if an entry of a directory tree should be excluded, as Git would.
+
+        Unlike exclude(), this assumes that the directories above the entry are not excluded.
+        A directory is matched only with a trailing slash, so that a pattern such as
+        "!build/" can re-include it, and re-including a directory does not re-include anything
+        in it that another pattern excludes.
+
+        Args:
+            path: The path to check, without a trailing slash.
+            is_dir: Whether the entry is a directory.
+
+        Returns:
+            True if the entry should be excluded, False otherwise.
+
+        Example:
+            >>> rules = GitIgnoreExclusionRules()
+            >>> for pattern in ("*", "!*/", "!*.py"):
+            ...     rules.add_rule(pattern)
+            >>> rules.exclude_entry("src", is_dir=True)
+            False
+            >>> rules.exclude_entry("src/main.py", is_dir=False)
+            False
+            >>> rules.exclude_entry("src/notes.txt", is_dir=False)
+            True
+        """
+        if type(self).exclude is not GitIgnoreExclusionRules.exclude:
+            # A subclass that changes exclude() expects the tree to use it.
+            return super().exclude_entry(path, is_dir)
+        entry = path + "/" if is_dir else path
+        for pattern in reversed(self.spec.patterns):
+            # Comments and blank lines have no expression.
+            regex: re.Pattern[str] | None = getattr(pattern, "regex", None)  # untyped in pathspec
+            if pattern.include is not None and regex is not None and _matches_itself(regex, entry):
+                return pattern.include
+        return False
 
     def load_rules(self, rules_files: PathType | Sequence[PathType]) -> None:
         """Load and combine .gitignore patterns from one or more files.

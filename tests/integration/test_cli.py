@@ -11,12 +11,14 @@ This integration test suite covers various aspects of the CLI functionality incl
 - Token counting (conditional)
 """
 
+import json
 import os
 import platform
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -1144,3 +1146,60 @@ def test_cli_binary_action_mixed_content_directory(temp_project):
     # Should contain both regular text content and base64 content
     assert "def main()" in result.stdout  # Text file content
     assert "[binary]" in result.stdout  # Binary file marker
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not allow these characters in file names")
+def test_whitespace_in_names_survives_xml_output(tmp_path):
+    """Names and symlink targets with tabs and line breaks come back unchanged from parsed XML."""
+    names = {"a b", "a\tb", "a\nb", "a\rb"}
+    for name in names:
+        (tmp_path / name).write_text("x\n")
+    (tmp_path / "link").symlink_to("a\tb")
+
+    result = run_cli(["-T", str(tmp_path)])
+
+    assert result.returncode == 0
+    # The input is this test's own output, so it needs no hardened parser.
+    root = ElementTree.fromstring(f"<root>{result.stdout}</root>")  # noqa: S314
+    assert {element.attrib["path"] for element in root.iter("file")} == names
+    assert [element.attrib["target"] for element in root.iter("symlink")] == ["a\tb"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no named pipes in directories")
+def test_named_pipe_is_skipped_with_a_warning(tmp_path):
+    """A named pipe does not hang the run; the warning goes to stderr."""
+    os.mkfifo(tmp_path / "pipe")
+    (tmp_path / "z.txt").write_text("z\n")
+
+    result = run_cli([str(tmp_path)])
+
+    assert result.returncode == 0
+    assert "├── pipe\n" in result.stdout
+    assert '<file path="z.txt"' in result.stdout
+    assert result.stderr == "Warning: Skipping contents of pipe: not a regular file\n"
+
+
+def test_summary_on_stdout_is_separate_from_output_file(tmp_path):
+    """With -o, "-s stdout" prints the summary and leaves it out of the file."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "a.txt").write_text("a\n")
+    output = tmp_path / "out.xml"
+
+    result = run_cli(["-s", "stdout", "-o", str(output), str(project)])
+
+    assert result.returncode == 0
+    assert result.stdout.startswith("Directories: 0\nFiles: 1\n")
+    assert "Files: 1" not in output.read_text()
+    assert '<file path="a.txt"' in output.read_text()
+
+
+def test_special_token_text_in_json_output(tmp_path):
+    """Text that looks like a special token is counted as plain text."""
+    pytest.importorskip("tiktoken")
+    (tmp_path / "a.txt").write_text("x <|endoftext|> y\n")
+
+    result = run_cli(["-T", "-f", "json", "-t", "gpt-4", str(tmp_path)])
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["content"] == "x <|endoftext|> y\n"

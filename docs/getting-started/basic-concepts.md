@@ -97,9 +97,10 @@ dir2text offers two modes for handling symbolic links:
    - Symlink loops are detected and prevented
    - Files may appear multiple times through different paths
 
-Both modes feature comprehensive loop detection through tracking device IDs and
-inode numbers. When a loop is detected, it's marked with a special
-`[loop detected]` indicator to prevent infinite recursion.
+In default mode nothing is followed, so a link to a parent directory is shown
+with its target like any other link. With `-L`, a link that leads back to a
+directory containing it is left out, and a link whose target does not exist is
+shown as a link.
 
 ### Representation in Tree Visualization
 
@@ -147,14 +148,6 @@ def main():
 </file>
 ```
 
-### Loop Protection
-
-Both modes include protection against symbolic link loops:
-
-- Loops are detected using device ID and inode number tracking
-- When a loop is detected, it's marked and traversal stops at that point
-- This prevents infinite recursion regardless of symlink following mode
-
 ### Interaction with Exclusion Rules
 
 When symbolic links interact with exclusion rules, there are some important
@@ -168,20 +161,24 @@ behaviors to understand:
    - This ensures patterns like `node_modules/` exclude symlinks named
      "node_modules" even though they're not directories
 
-2. **Exclusion rule ordering with symlinks**:
-   - When using negation patterns (starting with `!`), order matters
-   - For example, `links/` followed by `!links/important` would include
-     "important" symlinks
-   - But `!links/important` followed by `links/` would exclude all symlinks in
-     "links"
-   - This ordering applies to both followed and non-followed symlinks
+2. **Negation patterns** (starting with `!`):
+   - Later patterns override earlier ones
+   - As in Git, an excluded directory is not entered, so `links/` followed by
+     `!links/important` still excludes everything in `links`
+   - To keep one entry, exclude the contents instead: `links/*` followed by
+     `!links/important`
 
-3. **Excluding symlink targets**:
-   - In follow mode, exclusion applies to the target path, not just the symlink
-     path
-   - If a symlink points to an excluded directory, the symlink's contents won't
-     be shown
-   - But the symlink itself will still appear in the tree
+3. **Symlink targets**:
+   - With `-L`, a link is left out if its target is excluded, so an excluded
+     file or directory is not shown through a link to it
+   - This applies to targets inside the scanned directory. A target outside it
+     is matched only by its path through the link
+   - Without `-L`, the link is shown with its target path, and no contents
+
+### Special Files
+
+Named pipes, sockets and devices appear in the tree, but their contents are not
+read. dir2text prints a warning to stderr for each one.
 
 ## Exclusion Rules
 

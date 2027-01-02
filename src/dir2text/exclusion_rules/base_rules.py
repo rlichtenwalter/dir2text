@@ -126,6 +126,24 @@ class BaseExclusionRules(ABC):
         """
         raise NotImplementedError(f"{self.__class__.__name__} doesn't support adding individual rules.")
 
+    def exclude_entry(self, path: str, is_dir: bool) -> bool:
+        """
+        Determine if an entry found while walking a directory tree should be excluded.
+
+        The tree calls this method for each entry, from the top down, and does not enter a
+        directory that is excluded. By default it calls exclude(), for a directory both
+        without and with a trailing slash. Override it only if files and directories need
+        different treatment.
+
+        Args:
+            path (str): The path to check, without a trailing slash.
+            is_dir (bool): Whether the entry is a directory.
+
+        Returns:
+            bool: True if the entry should be excluded, False if it should be included.
+        """
+        return self.exclude(path) or (is_dir and self.exclude(path + "/"))
+
     @abstractmethod
     def has_rules(self) -> bool:
         """Check if this rule set has any rules configured.

@@ -6,6 +6,7 @@ signals and interruptions gracefully.
 
 import errno
 import os
+import select
 import types
 from pathlib import Path
 
@@ -58,15 +59,28 @@ class SafeWriter:
         if self._closed:
             raise ValueError("Cannot write to closed SafeWriter")
 
+        self._check_signals()
+        remaining = memoryview(data.encode("utf-8"))
+        while remaining:
+            try:
+                # A pipe may take only part of the data, for example when the
+                # process is suspended and resumed during the write.
+                written = os.write(self.fd, remaining)
+                remaining = remaining[written:]
+            except BlockingIOError:
+                # A non-blocking output is full; wait for room, waking to check for signals.
+                select.select([], [self.fd], [], 1.0)
+            except OSError as e:
+                if e.errno == errno.EPIPE:
+                    raise BrokenPipeError() from e
+                raise
+            if remaining:
+                self._check_signals()
+
+    def _check_signals(self) -> None:
+        """Raise BrokenPipeError if SIGPIPE or SIGINT has been received."""
         if signal_handler.sigpipe_received.is_set() or signal_handler.sigint_received.is_set():
             raise BrokenPipeError()
-
-        try:
-            os.write(self.fd, data.encode("utf-8"))
-        except OSError as e:
-            if e.errno == errno.EPIPE:
-                raise BrokenPipeError() from e
-            raise
 
     def close(self) -> None:
         """Close the file descriptor if it was opened by this class.

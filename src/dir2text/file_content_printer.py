@@ -7,6 +7,8 @@ for reading files while maintaining memory-efficient streaming behavior.
 
 import base64
 import logging
+import os
+import stat
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
@@ -144,6 +146,16 @@ class FileContentPrinter:
             self.output_strategy = output_format
         else:
             raise TypeError("output_format must be either a string ('xml' or 'json') or an OutputStrategy instance")
+
+    @staticmethod
+    def _is_special_file(file_path: str) -> bool:
+        """Return True for a named pipe, socket or device, which has no contents to read."""
+        try:
+            mode = os.stat(file_path).st_mode
+        except OSError:
+            # Opening the file reports the error with its context
+            return False
+        return not stat.S_ISREG(mode) and not stat.S_ISDIR(mode)
 
     def _create_file_info(self, file_path: str, relative_path: str) -> FileInfo:
         """Create FileInfo with binary detection results.
@@ -467,6 +479,11 @@ class FileContentPrinter:
         try:
             # Process regular files
             for file_path, relative_path in self.fs_tree.iterate_files():
+                # Opening a named pipe would wait forever, and a socket cannot be opened
+                if self._is_special_file(file_path):
+                    logger.warning("Skipping contents of %s: not a regular file", relative_path)
+                    continue
+
                 # Create FileInfo with single binary detection
                 file_info = self._create_file_info(file_path, relative_path)
 
@@ -477,18 +494,17 @@ class FileContentPrinter:
                 # Yield file with pre-computed binary detection results
                 yield file_path, relative_path, self._yield_wrapped_content_with_info(file_info)
 
-            # Process symlinks if the tree is not following them
-            if not self.fs_tree.follow_symlinks:
-                for abs_path, rel_path, target in self.fs_tree.iterate_symlinks():
-                    # For symlinks, we yield a single formatted string instead of a content iterator
-                    symlink_str = self.output_strategy.format_symlink(rel_path, target)
+            # Process symlinks. When the tree follows them, only broken ones are left.
+            for abs_path, rel_path, target in self.fs_tree.iterate_symlinks():
+                # For symlinks, we yield a single formatted string instead of a content iterator
+                symlink_str = self.output_strategy.format_symlink(rel_path, target)
 
-                    # Create a single-item iterator to maintain the same interface as file content.
-                    # Capture symlink_str via default argument to avoid late-binding closure bug.
-                    def symlink_iterator(s: str = symlink_str) -> Iterator[str]:
-                        yield s
+                # Create a single-item iterator to maintain the same interface as file content.
+                # Capture symlink_str via default argument to avoid late-binding closure bug.
+                def symlink_iterator(s: str = symlink_str) -> Iterator[str]:
+                    yield s
 
-                    yield abs_path, rel_path, symlink_iterator()
+                yield abs_path, rel_path, symlink_iterator()
 
         except PermissionError:
             # Raised under PermissionAction.RAISE; keep its type so callers can act on it.

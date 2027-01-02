@@ -8,6 +8,8 @@ and directories based on specified rules.
 import contextlib
 import logging
 import os
+import re
+import stat
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -18,6 +20,12 @@ from dir2text.file_system_tree.permission_action import PermissionAction
 from dir2text.types import PathType
 
 logger = logging.getLogger(__name__)
+
+# Stands in for the target of a followed link that leads back to a directory above it.
+_LOOP_MARKER = "[loop detected]"
+
+# How Python represents bytes in a file name that are not valid UTF-8.
+_SURROGATES = re.compile("[\ud800-\udfff]")
 
 
 class FileSystemTree:
@@ -159,27 +167,51 @@ class FileSystemTree:
         for child in node.children:
             self._sort_children_canonical(child)
 
-    def _get_file_identifier(self, path: Path) -> FileIdentifier | None:
-        """Get a FileIdentifier for a file/directory based on its inode and device.
-
-        This is used to detect loops in the filesystem caused by symbolic links.
+    def _is_excluded(self, relative_path: str, is_dir: bool, is_symlink: bool) -> bool:
+        """Check a path against the exclusion rules.
 
         Args:
-            path: Path to get inode information for.
+            relative_path: Path relative to the root directory, without a trailing slash.
+            is_dir: Whether the tree treats the entry as a directory.
+            is_symlink: Whether the entry is a symbolic link.
 
         Returns:
-            A FileIdentifier object that uniquely identifies the file/directory,
-            or None if the file's identity could not be determined.
-
-        Note:
-            On Windows, st_ino might not be as reliable as on Unix systems, but Python's
-            os.stat implementation provides reasonable values for loop detection.
+            True if the entry should be left out of the tree.
         """
-        try:
-            stat_info = os.stat(path)  # os.stat follows symlinks by default
-            return FileIdentifier(stat_info.st_dev, stat_info.st_ino)
-        except (FileNotFoundError, PermissionError):
+        rules = self.exclusion_rules
+        if rules is None or not relative_path:
+            return False
+        # A directory-only pattern such as "build/" also excludes a symlink named "build".
+        return rules.exclude_entry(relative_path, is_dir) or (
+            is_symlink and not is_dir and rules.exclude_entry(relative_path, True)
+        )
+
+    def _is_target_excluded(self, real_path: str, is_dir: bool) -> bool:
+        """Check whether a followed link leads to an excluded path, or to one inside an excluded directory.
+
+        Args:
+            real_path: Path of the link's target relative to the root directory.
+            is_dir: Whether the target is a directory.
+
+        Returns:
+            True if the target, or a directory above it, is excluded.
+        """
+        parts = real_path.split("/")
+        return any(
+            self._is_excluded("/".join(parts[:depth]), is_dir=True, is_symlink=False) for depth in range(1, len(parts))
+        ) or self._is_excluded(real_path, is_dir=is_dir, is_symlink=False)
+
+    def _path_inside_root(self, path: Path) -> str | None:
+        """Resolve a path and return it relative to the root directory, or None if it lies outside."""
+        root = os.path.realpath(self.root_path)
+        resolved = os.path.realpath(path)
+        if resolved == root:
+            return ""
+        prefix = root.rstrip(os.sep) + os.sep
+        if not resolved.startswith(prefix):
             return None
+        relative = resolved[len(prefix) :]
+        return relative if os.sep == "/" else relative.replace(os.sep, "/")
 
     def _create_node(
         self,
@@ -187,84 +219,90 @@ class FileSystemTree:
         relative_path: str,
         visited_inodes: set[FileIdentifier],
         parent: FileSystemNode | None = None,
+        real_path: str | None = "",
     ) -> FileSystemNode | None:
-        """Recursively create tree nodes for a path and its children."""
-        # Special handling for exclusion: check for both with and without trailing slash
-        # This ensures that patterns like "build/" will also match symlinks named "build"
-        if self.exclusion_rules and relative_path:
-            # First check the actual path
-            if self.exclusion_rules.exclude(relative_path):
-                return None
+        """Recursively create tree nodes for a path and its children.
 
-            # For directories, also check if adding a trailing slash would match
-            # This ensures directory-only patterns like "build/" properly exclude directories
-            if path.is_dir() and not relative_path.endswith("/") and self.exclusion_rules.exclude(relative_path + "/"):
-                return None
+        Args:
+            path: Path to the entry.
+            relative_path: Path relative to the root directory. Empty for the root itself.
+            visited_inodes: Identifiers of the directories above this entry.
+            parent: Parent node.
+            real_path: Where the entry really is, relative to the root directory. It differs from
+                relative_path below a followed link, and is None outside the root directory.
 
-            # For symlinks, also check directory-style patterns. A symlink to a
-            # directory may not report is_dir()=True if the target is inaccessible,
-            # but should still be excluded by directory-only patterns like "build/".
-            if (
-                path.is_symlink()
-                and not path.is_dir()
-                and not relative_path.endswith("/")
-                and self.exclusion_rules.exclude(relative_path + "/")
-            ):
+        Returns:
+            The new node, or None if the entry is excluded.
+        """
+        is_root = not relative_path
+        try:
+            # None if the entry disappeared after its directory was listed.
+            entry_stat: os.stat_result | None = os.lstat(path)
+        except PermissionError:
+            if self._is_excluded(relative_path, is_dir=False, is_symlink=False):
                 return None
+            raise
+        except OSError:
+            entry_stat = None
+
+        # The root is always scanned, even when it is given as a symbolic link.
+        is_symlink = not is_root and entry_stat is not None and stat.S_ISLNK(entry_stat.st_mode)
+        follow = is_symlink and self.follow_symlinks
+        target_stat = entry_stat
+        dangling = False
+        if follow or is_root:
+            try:
+                target_stat = os.stat(path)
+            except PermissionError:
+                # Treated as a file, so the permission action applies when it is opened.
+                target_stat = None
+            except OSError:
+                # The target does not exist, or the link leads back to itself.
+                target_stat = None
+                dangling = is_symlink
+
+        is_dir = target_stat is not None and stat.S_ISDIR(target_stat.st_mode)
+
+        if self._is_excluded(relative_path, is_dir=is_dir, is_symlink=is_symlink):
+            return None
+        if follow and not dangling:
+            real_path = self._path_inside_root(path)
+            if real_path and self._is_target_excluded(real_path, is_dir):
+                return None
+        elif (
+            real_path
+            and real_path != relative_path
+            and self._is_excluded(real_path, is_dir=is_dir, is_symlink=is_symlink)
+        ):
+            return None
 
         name = path.name
 
-        # Check if this is a symlink
-        is_symlink = path.is_symlink()
-        symlink_target = None
-
-        if is_symlink:
-            with contextlib.suppress(OSError, AttributeError):
+        if is_symlink and (not follow or dangling):
+            symlink_target = None
+            with contextlib.suppress(OSError):
                 symlink_target = os.readlink(path)
+            return FileSystemNode(name, parent=parent, is_symlink=True, symlink_target=symlink_target)
 
-        # Get inode key for this file/directory
-        file_id = self._get_file_identifier(path)
+        if not is_dir or target_stat is None:
+            return FileSystemNode(name, parent=parent)
 
-        # Check if we've seen this inode before (symlink loop)
-        loop_detected = file_id is not None and file_id in visited_inodes
+        # A directory that is already open further up is a loop.
+        directory_id = FileIdentifier(target_stat.st_dev, target_stat.st_ino)
+        if directory_id in visited_inodes:
+            if is_symlink:
+                return FileSystemNode(name, parent=parent, is_symlink=True, symlink_target=_LOOP_MARKER)
+            return FileSystemNode(name, parent=parent, is_dir=True)
 
-        # Determine if it's a directory (follow symlinks if configured)
-        try:
-            is_dir = path.is_dir()
-            if is_symlink and not self.follow_symlinks:
-                # For non-followed symlinks, don't treat as directory even if target is a dir
-                is_dir = False
-        except (OSError, PermissionError):
-            # If we can't access it, treat as a non-directory
-            is_dir = False
+        node = FileSystemNode(name, parent=parent, is_dir=True)
 
-        # Create the appropriate node
-        if loop_detected and is_symlink:
-            # When a loop is detected, mark it specially
-            node = FileSystemNode(name, parent=parent, is_dir=False, is_symlink=True, symlink_target="[loop detected]")
-            return node
-        elif self.follow_symlinks and is_symlink:
-            # When following symlinks and not a loop, treat it as a regular directory/file
-            node = FileSystemNode(name, parent=parent, is_dir=is_dir, is_symlink=False)
-        else:
-            # Normal node creation
-            node = FileSystemNode(
-                name, parent=parent, is_dir=is_dir, is_symlink=is_symlink, symlink_target=symlink_target
-            )
-
-        # If this is not a directory or we detected a loop, we're done
-        if not is_dir or loop_detected:
-            return node
-
-        # For directories (or followed symlinks to directories), process children.
         # The inode is tracked in visited_inodes for the duration of this directory's
         # subtree so we can detect loops. The finally clause guarantees the inode is
         # removed on every exit path (normal completion, early return on IGNORE'd
         # permission error, or propagating exception in RAISE mode). If the inode
         # were left behind, a later path reaching the same inode via a symlink or
         # hardlink would be falsely flagged as a loop.
-        if file_id is not None:
-            visited_inodes.add(file_id)
+        visited_inodes.add(directory_id)
         try:
             try:
                 children = sorted(os.listdir(path))
@@ -277,21 +315,30 @@ class FileSystemTree:
                 return node
 
             for child in children:
-                child_path = path / child
-                child_relative_path = os.path.join(relative_path, child).replace("\\", "/")
-                self._create_node(child_path, child_relative_path, visited_inodes, parent=node)
+                child_relative_path = f"{relative_path}/{child}" if relative_path else child
+                child_real_path = f"{real_path}/{child}" if real_path else child if real_path == "" else None
+                self._create_node(
+                    path / child, child_relative_path, visited_inodes, parent=node, real_path=child_real_path
+                )
 
-        except (OSError, PermissionError) as e:
+        except OSError as e:
             if self.permission_action == PermissionAction.RAISE:
                 raise PermissionError(f"Error accessing {path}: {e}") from e
             if self.permission_action == PermissionAction.WARN:
                 logger.warning("Skipping contents of %s: %s", relative_path or path, e)
             # For IGNORE and WARN, we keep the node but skip its contents
         finally:
-            if file_id is not None:
-                visited_inodes.discard(file_id)
+            visited_inodes.discard(directory_id)
 
         return node
+
+    def _visible_children(self, node: FileSystemNode) -> list[FileSystemNode]:
+        """Return a node's children without the links that loop back when following symlinks."""
+        return [child for child in node.children if not self._is_loop(child)]
+
+    def _is_loop(self, node: FileSystemNode) -> bool:
+        """Return True for a followed link that leads back to a directory above it."""
+        return self.follow_symlinks and node.is_symlink and node.symlink_target == _LOOP_MARKER
 
     def _count_files_and_directories(self) -> None:
         """Count the total number of files, directories, and symlinks in the tree.
@@ -315,15 +362,8 @@ class FileSystemTree:
             visited_paths.add(full_path)
 
             if node.is_symlink:
-                self._symlink_count += 1
-                # If following symlinks, we may also need to process as directory
-                if node.is_dir and self.follow_symlinks and node.symlink_target != "[loop detected]":
-                    # Count the directory itself
-                    self._directory_count += 1
-                    # Process directory contents
-                    for child in node.children:
-                        child_path = os.path.join(path, child.name) if path else child.name
-                        count(child, child_path)
+                if not self._is_loop(node):
+                    self._symlink_count += 1
             elif node.is_dir:
                 self._directory_count += 1
                 for child in node.children:
@@ -371,8 +411,8 @@ class FileSystemTree:
 
         Returns:
             Number of symlinks detected during tree traversal.
-            Note: When follow_symlinks=True, this returns 0 to match test expectations,
-            even though symlinks are still tracked internally.
+            When follow_symlinks is True, only links whose target does not exist are counted,
+            because the others are shown as their targets.
 
         Example:
             >>> tree = FileSystemTree(".")  # doctest: +SKIP
@@ -381,9 +421,6 @@ class FileSystemTree:
         """
         if self._tree is None:
             self._build_tree()
-        # When follow_symlinks is True, always return 0 for symlink count to match test expectations
-        if self.follow_symlinks:
-            return 0
         return self._symlink_count
 
     def iterate_files(self) -> Iterator[tuple[str, str]]:
@@ -420,8 +457,8 @@ class FileSystemTree:
         Yields each symlink's absolute path, path relative to the root directory,
         and the symlink target.
 
-        This method only yields results when follow_symlinks is False (default).
-        When follow_symlinks is True, this method yields an empty list.
+        When follow_symlinks is True, only links whose target does not exist are yielded,
+        because the others are shown as their targets.
 
         Yields:
             Tuples of (absolute_path, relative_path, target) for each symlink.
@@ -438,8 +475,7 @@ class FileSystemTree:
         if self._tree is None:
             self._build_tree()
 
-        # When follow_symlinks is True, don't yield any symlinks
-        if self._tree is not None and not self.follow_symlinks:
+        if self._tree is not None:
             yield from self._iterate_symlinks(self._tree, "")
 
     def _iterate(
@@ -468,17 +504,14 @@ class FileSystemTree:
         # Add to visited paths
         visited_paths.add(full_path)
 
-        if node.is_symlink and not self.follow_symlinks:
-            # Skip symlinks unless follow_symlinks is True
+        if node.is_symlink:
+            # Followed links are not symlink nodes, except for broken ones and loops
             return
         elif not node.is_dir:
             abs_path = self.root_path / current_path
             yield (str(abs_path), current_path)
         else:
             for child in node.children:
-                # Skip nodes that have the loop detected marker
-                if hasattr(child, "symlink_target") and child.symlink_target == "[loop detected]":
-                    continue
                 child_path = os.path.join(current_path, child.name) if current_path else child.name
                 yield from self._iterate(child, child_path, visited_paths)
 
@@ -492,7 +525,7 @@ class FileSystemTree:
         Yields:
             Tuples of (absolute_path, relative_path, target) for each symlink.
         """
-        if node.is_symlink:
+        if node.is_symlink and not self._is_loop(node):
             abs_path = self.root_path / current_path
             target = node.symlink_target or ""
             yield (str(abs_path), current_path, target)
@@ -544,29 +577,16 @@ class FileSystemTree:
                 if node.is_dir and not node.is_symlink:
                     suffix = "/"
                 elif node.is_symlink:
-                    if node.symlink_target:
-                        if node.symlink_target == "[loop detected]":
-                            suffix = " → [loop detected]"
-                        else:
-                            suffix = f" → {node.symlink_target} [symlink]"
-                    else:
-                        suffix = " [symlink]"
+                    suffix = f" → {node.symlink_target} [symlink]" if node.symlink_target else " [symlink]"
 
                 yield f"{prefix}{connector}{node.name}{suffix}"
 
             if node.is_dir:
                 # Sort children: directories first, then files, both alphabetically
-                sorted_children = sorted(node.children, key=lambda n: (not n.is_dir, n.name.lower()))
+                sorted_children = sorted(self._visible_children(node), key=lambda n: (not n.is_dir, n.name.lower()))
 
                 # Process each child
                 for i, child in enumerate(sorted_children):
-                    # Skip nodes with [loop detected] for cleaner output when following symlinks
-                    if (
-                        self.follow_symlinks
-                        and hasattr(child, "symlink_target")
-                        and child.symlink_target == "[loop detected]"
-                    ):
-                        continue
                     is_last_child = i == len(sorted_children) - 1
 
                     # Calculate new prefix for child - for direct children of root, don't add initial spaces
@@ -575,7 +595,9 @@ class FileSystemTree:
                     yield from write_node(child, new_prefix, is_last_child, is_root=False)
 
         # Start with the root node, explicitly marking it as root
-        yield from write_node(self._tree, is_root=True)
+        for line in write_node(self._tree, is_root=True):
+            # Names that are not valid UTF-8 could not be printed
+            yield _SURROGATES.sub("\N{REPLACEMENT CHARACTER}", line)
 
     def get_tree_representation(self) -> str:
         """Get a complete string representation of the filesystem tree.

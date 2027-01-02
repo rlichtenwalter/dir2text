@@ -344,10 +344,9 @@ def main() -> None:
             "fail": PermissionAction.RAISE,
         }[args.permission_action]
 
-        # PermissionAction.WARN reports skipped items on the dir2text logger;
-        # show them on stderr in the CLI's own "Warning: ..." style.
-        if perm_action == PermissionAction.WARN:
-            _enable_warnings_on_stderr()
+        # The library reports skipped items on the dir2text logger (denied ones only under
+        # PermissionAction.WARN); show them on stderr in the CLI's own "Warning: ..." style.
+        _enable_warnings_on_stderr()
 
         # Map CLI binary actions to internal enum
         bin_action = {
@@ -404,11 +403,12 @@ def main() -> None:
                         count_output_str = format_counts(counts)
 
                         # Determine where to print the summary
-                        if args.summary == "stdout":
-                            # Print to stdout
-                            safe_writer.write("\n" + count_output_str + "\n")
-                        elif args.summary == "file":
-                            # Include in the output file
+                        if args.summary == "stdout" and args.output:
+                            # The output goes to a file, so stdout holds only the summary
+                            with SafeWriter(sys.stdout.fileno()) as stdout_writer:
+                                stdout_writer.write(count_output_str + "\n")
+                        elif args.summary in ("stdout", "file"):
+                            # Append to the output
                             safe_writer.write("\n" + count_output_str + "\n")
                         elif args.summary == "stderr":
                             # Print to stderr
