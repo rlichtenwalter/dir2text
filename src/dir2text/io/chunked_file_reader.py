@@ -71,15 +71,9 @@ class ChunkedFileReader:
 
         content += chunk
 
-        # If we have content, try to find the last whitespace
-        if content:
-            # Find last whitespace character
-            for i in range(len(content) - 1, -1, -1):
-                if content[i].isspace():
-                    # Split at this whitespace character
-                    self._buffer = content[i + 1 :]
-                    return content[: i + 1]
-
-        # If no whitespace found or content is empty, return everything
-        self._buffer = ""
-        return content
+        # Keep back whatever follows the last whitespace, unless there is no whitespace at all
+        tail = "" if content[-1].isspace() else content.rsplit(None, 1)[-1]
+        if len(tail) == len(content):
+            tail = ""
+        self._buffer = tail
+        return content[: len(content) - len(tail)]

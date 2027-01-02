@@ -116,6 +116,9 @@ TEXT_EXTENSIONS = frozenset(
     }
 )
 
+# Control characters other than tab, newline and carriage return
+_CONTROL_CHARACTERS = bytes(set(range(32)) - {9, 10, 13})
+
 
 def is_binary_file(file_path: PathType, chunk_size: int = 8192) -> bool:
     """Detect if a file is binary using extension hints and content analysis.
@@ -124,7 +127,6 @@ def is_binary_file(file_path: PathType, chunk_size: int = 8192) -> bool:
     1. Fast-path: Check file extension for high-confidence classification
     2. Fallback: Content analysis for unknown/uncertain extensions using:
        - Null byte detection
-       - Multi-encoding text validation
        - Control character ratio analysis
 
     Args:
@@ -177,35 +179,9 @@ def is_binary_file(file_path: PathType, chunk_size: int = 8192) -> bool:
         if b"\0" in chunk:
             return True
 
-        # Try to decode with multiple common text encodings
-        text_encodings = ["utf-8", "utf-16", "utf-16-le", "utf-16-be", "cp1252", "latin-1"]
-
-        for encoding in text_encodings:
-            try:
-                chunk.decode(encoding)
-
-                # If we can decode successfully, check for control characters (except common whitespace)
-                # Allow common whitespace: tab (9), newline (10), carriage return (13)
-                control_chars = sum(1 for byte in chunk if byte < 32 and byte not in (9, 10, 13))
-
-                # If more than 1% are control characters, consider it binary
-                return len(chunk) > 0 and control_chars / len(chunk) > 0.01
-            except UnicodeDecodeError:
-                # Try next encoding
-                continue
-
-        # Fallback: ASCII-based detection when no text encoding works
-        # ASCII printable characters are in range 32-126, plus common whitespace (9, 10, 13)
-        printable_chars = sum(1 for byte in chunk if byte in range(32, 127) or byte in (9, 10, 13))
-
-        total_chars = len(chunk)
-        if total_chars == 0:
-            return False
-
-        printable_ratio = printable_chars / total_chars
-
-        # If less than 95% of characters are printable, consider it binary
-        return printable_ratio < 0.95
+        # If more than 1% are control characters, consider it binary
+        control_chars = len(chunk) - len(chunk.translate(None, _CONTROL_CHARACTERS))
+        return control_chars / len(chunk) > 0.01
 
     except OSError:
         # Re-raise OS errors so they can be handled at higher levels
