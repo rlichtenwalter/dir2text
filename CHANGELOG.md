@@ -8,6 +8,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 No changes yet.
 
+## [3.8.0] - 2027-01-01
+
+### Added
+
+- Let custom exclusion rules treat files and directories differently by overriding `exclude_entry()`.
+
+### Changed
+
+- Scan directories with many files, and read files with very long lines, faster.
+- Show the real target of a link to a parent directory when symlinks are not followed, instead of `[loop detected]`.
+
+### Fixed
+
+- Apply exclusion rules correctly to file names that contain a backslash on Linux and macOS.
+- Correct the documentation: working custom-extension examples, the Python 3.11 minimum, token counting defaults and memory use.
+- Count tokens in files that contain text such as `<|endoftext|>` instead of stopping the run.
+- Draw the last visible entry correctly with `-L` when a looping link after it is hidden.
+- Follow Git when a pattern re-includes a directory, as in `*`, `!*/`, `!*.py`.
+- Keep the other entries of a directory when one of its symlinks cannot be resolved.
+- List named pipes, sockets and devices without reading them, with a warning, instead of hanging or stopping the run.
+- Print file names that are not valid UTF-8 with a replacement character instead of stopping the run.
+- Print the install instructions once, not twice, when `-t` is used without tiktoken.
+- Print the summary to stdout, not into the output file, with `-s stdout` and `-o`.
+- Scan a directory given as a symlink instead of reporting it as empty.
+- Show a broken symlink as a link with `-L` instead of stopping the run.
+- Write all output to slow pipes, including after the run is suspended and resumed.
+
+### Security
+
+- Honor exclusion rules on the target of a link followed with `-L`, so that a link to an excluded file or directory no longer prints its contents.
+
 ## [3.7.1] - 2027-01-01
 
 ### Changed
@@ -259,7 +290,8 @@ No changes yet.
 - Streaming architecture for large file support without high memory consumption
 - Feature-rich CLI exposing the bulk of API functionality
 
-[Unreleased]: https://github.com/rlichtenwalter/dir2text/compare/v3.7.1...main
+[Unreleased]: https://github.com/rlichtenwalter/dir2text/compare/v3.8.0...main
+[3.8.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.7.1...v3.8.0
 [3.7.1]: https://github.com/rlichtenwalter/dir2text/compare/v3.7.0...v3.7.1
 [3.7.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/rlichtenwalter/dir2text/compare/v3.5.0...v3.6.0
