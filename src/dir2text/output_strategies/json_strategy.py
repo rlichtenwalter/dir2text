@@ -1,7 +1,7 @@
 """JSON output strategy for file content formatting.
 
 This module provides a strategy for formatting file content as JSON objects,
-supporting flexible token count placement and proper JSON escaping.
+with token counts and JSON escaping.
 """
 
 import json
@@ -42,8 +42,7 @@ class JSONOutputStrategy(OutputStrategy):
     with appropriate escaping of special characters.
 
     Token counts can be provided in either format_start or format_end, but must be
-    consistent if provided in both. This flexibility allows for both streaming and
-    post-processed token counting approaches.
+    consistent if provided in both.
 
     Attributes:
         encoder: JSON encoder instance used for consistent escaping.
@@ -74,9 +73,6 @@ class JSONOutputStrategy(OutputStrategy):
     @property
     def requires_tokens_in_start(self) -> bool:
         """Indicates whether token counts must be provided in format_start.
-
-        JSON format is flexible about token count placement, allowing counts in
-        either the opening or closing portion of the output.
 
         Returns:
             bool: False, indicating token counts can be provided in format_end.

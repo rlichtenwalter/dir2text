@@ -1,7 +1,7 @@
 [project]
 name = "dir2text"
 version = "3.7.1"
-description = "A Python library and command-line tool for expressing directory structures and file contents in formats suitable for Large Language Models (LLMs). It combines directory tree visualization with file contents in a memory-efficient, streaming format."
+description = "Prints a directory tree and the contents of its files as XML or JSON, for use as input to Large Language Models (LLMs)."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

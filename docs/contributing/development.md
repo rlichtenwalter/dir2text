@@ -4,11 +4,12 @@
 
 ### Prerequisites
 
-- Python 3.9.1 or later
+- Python 3.11 or later
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) for dependency
   management
 - Git for version control
-- A Rust compiler and Cargo (for token counting development)
+- Optional: Rust compiler and Cargo (only if `tiktoken` has no prebuilt wheel
+  for your platform)
 
 ### Initial Setup
 
@@ -55,9 +56,17 @@ git fetch origin
 git rebase origin/main
 ```
 
+### Changelog Fragments
+
+Add a file `changelog.d/+<slug>.<type>.md` to each branch, where `<type>` is
+`added`, `changed`, `deprecated`, `removed`, `fixed` or `security`. It holds one
+line that describes the change for users, with no leading dash. Do not edit
+`CHANGELOG.md`: it is built from the fragments at release time.
+
 ### Code Quality
 
-Run quality checks frequently during development:
+`make check` runs the format check, linter, type checker, security and
+dependency checks, and tests. To run the steps one at a time:
 
 ```bash
 # Format code (auto-fix lint issues + reformat)
@@ -78,14 +87,14 @@ uv run pytest
 ### Running Tests
 
 ```bash
-# Run all tests
+# Run all tests except the CLI integration tests
 uv run pytest
 
 # Run specific test file
-uv run pytest tests/test_file_system_tree.py
+uv run pytest tests/file_system_tree/test_file_system_tree.py
 
 # Run specific test
-uv run pytest tests/test_file_system_tree.py::test_function_name
+uv run pytest tests/file_system_tree/test_file_system_tree.py::test_file_system_tree_refresh
 
 # Run with coverage
 uv run pytest --cov=dir2text --cov-report=xml
@@ -100,7 +109,9 @@ uv run pytest tests/integration/test_cli.py --run-cli-tests
 dir2text/
 ├── src/
 │   └── dir2text/
+│       ├── cli/                # Command-line interface
 │       ├── exclusion_rules/    # Exclusion rule implementations
+│       ├── file_system_tree/   # Directory tree and binary detection
 │       ├── io/                 # I/O utilities
 │       ├── output_strategies/  # Output formatting
 │       └── *.py               # Core modules
@@ -117,9 +128,10 @@ dir2text/
 
 ```python
 # Maximum line length is 120 characters
-from typing import (
-    Dict, List, Optional,  # Aligned wrapped imports
-    Set, Tuple, Union
+from dir2text.exclusion_rules import (
+    CompositeExclusionRules,
+    GitIgnoreExclusionRules,
+    SizeExclusionRules,
 )
 
 # Use trailing commas in multiline collections
@@ -133,11 +145,11 @@ my_list = [
 2. Use type hints:
 
 ```python
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 def process_items(
     items: Sequence[str],
-    separator: Optional[str] = None
+    separator: str | None = None
 ) -> str:
     """Process items with an optional separator."""
     sep = separator or ','
@@ -157,8 +169,8 @@ and utilities that help with...
 Example:
     Basic usage example:
     >>> from dir2text import FileSystemTree
-    >>> tree = FileSystemTree("path")
-    >>> print(tree.get_tree_representation())
+    >>> tree = FileSystemTree("path")  # doctest: +SKIP
+    >>> print(tree.get_tree_representation())  # doctest: +SKIP
 """
 ```
 
@@ -206,16 +218,12 @@ def example_method(self, param: str) -> bool:
 
 ### Error Handling
 
-1. Exception Hierarchy:
+Exceptions are defined in `exceptions.py` and derive directly from `Exception`:
 
-```python
-# In exceptions.py
-class TokenizerError(Dir2TextError):
-    """Base class for tokenizer errors."""
-
-class TokenizerNotAvailableError(TokenizerError):
-    """Raised when tokenizer is not installed."""
-```
+- `TokenizerNotAvailableError`: tokens were requested but tiktoken is not
+  installed
+- `TokenizationError`: the tokenizer failed on a text
+- `BinaryFileError`: a binary file was found and the binary action is `RAISE`
 
 ## Testing Guidelines
 
@@ -261,7 +269,7 @@ def test_individual_function():
 1. Arrange-Act-Assert Pattern:
 
 ```python
-def test_file_processing():
+def test_file_processing(tmp_path):
     # Arrange
     content = "test content"
     test_file = tmp_path / "test.txt"
@@ -294,30 +302,24 @@ def test_tree_building(test_directory):
 
 ## Release Process
 
-1. Update Version:
-   - Update version in pyproject.toml
-   - Update CHANGELOG.md
+1. On a branch, update the version in `pyproject.toml` and build `CHANGELOG.md`
+   from the fragments in `changelog.d/` with towncrier (see `towncrier.toml`).
 
-2. Create Release Commit:
+2. Commit, and merge through a pull request:
 
-```bash
-git add pyproject.toml CHANGELOG.md
-git commit -m "chore: release version X.Y.Z"
-```
+   ```bash
+   git commit -m "chore: release version X.Y.Z"
+   ```
 
-3. Tag Release:
+3. Tag the merge commit on `main`:
 
-```bash
-git tag -a vX.Y.Z -m "Version X.Y.Z"
-git push origin vX.Y.Z
-```
+   ```bash
+   git tag -a vX.Y.Z -m "Version X.Y.Z"
+   git push origin vX.Y.Z
+   ```
 
-4. Build and Publish:
+4. Build and publish to PyPI (reads the token from `~/.pypirc`):
 
-```bash
-# Build distribution
-uv build
-
-# Publish to PyPI
-uv publish --token $PYPI_TOKEN
-```
+   ```bash
+   make publish TAG=X.Y.Z CONFIRM=yes
+   ```

@@ -17,7 +17,7 @@
 # pyproject.toml
 [tool.ruff]
 line-length = 120
-target-version = "py39"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "S", "C4", "SIM", "RUF"]
@@ -27,7 +27,7 @@ known-first-party = ["dir2text"]
 
 [tool.pyright]
 typeCheckingMode = "strict"
-pythonVersion = "3.9"
+pythonVersion = "3.11"
 ```
 
 ### Import Organization
@@ -35,13 +35,13 @@ pythonVersion = "3.9"
 ```python
 # Standard library imports
 import os
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional, Union
 
 # Third-party imports
 import pytest
 from pathspec import PathSpec
-from pathspec.patterns import GitWildMatchPattern
+from pathspec.patterns.gitignore.spec import GitIgnoreSpecPattern
 
 # Local imports
 from dir2text.exceptions import TokenizationError
@@ -54,7 +54,7 @@ from dir2text.file_system_tree import FileSystemTree, PermissionAction
 # Function arguments
 def long_function_name(
     arg1: str,
-    arg2: Optional[str],
+    arg2: str | None,
     *args: str,
     kwarg1: int = 0,
     kwarg2: str = "default",
@@ -100,7 +100,7 @@ with (
 ```python
 # Module name: file_system_tree.py
 from os import PathLike
-from typing import Optional, Union, TypeVar
+from typing import TypeVar
 
 # Constants
 DEFAULT_CHUNK_SIZE = 8192
@@ -108,7 +108,7 @@ MAX_TOKEN_LIMIT = 150000
 
 # Type variables
 T = TypeVar('T')
-PathType = Union[str, PathLike[str]]
+PathType = str | PathLike[str]
 
 # Classes
 class FileSystemTree:
@@ -117,7 +117,7 @@ class FileSystemTree:
     def __init__(self, root_path: PathType) -> None:
         # Instance variables
         self.root_path = root_path
-        self._cached_data: Optional[dict] = None
+        self._cached_data: dict[str, int] | None = None
 
 # Functions
 def process_directory(path: PathType) -> None:
@@ -130,31 +130,34 @@ def process_directory(path: PathType) -> None:
 ### Basic Usage
 
 ```python
-from typing import Dict, List, Optional, Sequence, Union
+from collections.abc import Sequence
+from pathlib import Path
+from typing import ClassVar
 
 # Function arguments and return types
 def process_items(
     items: Sequence[str],
-    separator: Optional[str] = None,
+    separator: str | None = None,
 ) -> str:
     """Process items with separator."""
     return (separator or ',').join(items)
 
 # Variable annotations
-names: List[str] = []
-config: Dict[str, Union[str, int]] = {}
+names: list[str] = []
+config: dict[str, str | int] = {}
 
 # Class attributes
 class Configuration:
     debug: bool = False
     retry_count: int = 3
-    paths: List[Path] = []
+    paths: ClassVar[list[Path]] = []
 ```
 
 ### Advanced Types
 
 ```python
-from typing import Callable, Iterator, Protocol, TypeVar
+from collections.abc import Callable, Iterator, Sequence
+from typing import Protocol, TypeVar
 
 T = TypeVar('T')
 
@@ -186,21 +189,15 @@ def generate_items() -> Iterator[str]:
 """File system tree representation with exclusion support.
 
 This module provides classes and utilities for building and manipulating
-tree representations of directory structures. Key features include:
-
-- Lazy tree building
-- Configurable file exclusion
-- Memory-efficient traversal
-- Permission error handling
+tree representations of directory structures. The tree is built when it is
+first needed.
 
 Example:
     Basic usage:
     >>> from dir2text import FileSystemTree
-    >>> tree = FileSystemTree("/path/to/directory")
-    >>> print(tree.get_tree_representation())
+    >>> tree = FileSystemTree("/path/to/directory")  # doctest: +SKIP
+    >>> print(tree.get_tree_representation())  # doctest: +SKIP
 """
-
-from typing import Optional
 
 # Rest of module...
 ```
@@ -209,25 +206,18 @@ from typing import Optional
 
 ```python
 class StreamingDir2Text:
-    """Memory-efficient directory content analyzer.
+    """Streaming directory analyzer.
 
-    This class provides a streaming interface for processing directory
-    content, ensuring constant memory usage regardless of directory size.
-
-    The streaming design enables:
-    - Processing of large directories
-    - Memory-efficient content handling
-    - Incremental token counting
-    - Progressive output generation
+    File contents are read and yielded in chunks, so memory use does not
+    depend on file size.
 
     Attributes:
         directory: Path to the root directory
-        exclude_file: Optional path to exclusion rules file
         streaming_complete: Whether all streaming is finished
 
     Example:
-        >>> analyzer = StreamingDir2Text("src")
-        >>> for line in analyzer.stream_tree():
+        >>> analyzer = StreamingDir2Text("src")  # doctest: +SKIP
+        >>> for line in analyzer.stream_tree():  # doctest: +SKIP
         ...     print(line, end='')
     """
 ```
@@ -267,23 +257,20 @@ def process_content(
 
 ```python
 @property
-def token_count(self) -> int:
+def token_count(self) -> int | None:
     """Total number of tokens processed.
 
     This count accumulates during streaming operations and represents
     the total number of tokens processed so far.
 
     Returns:
-        Current token count
-
-    Note:
-        Returns 0 if token counting is disabled
+        Current token count, or None if token counting is disabled
 
     Example:
-        >>> analyzer.token_count
+        >>> analyzer.token_count  # doctest: +SKIP
         150
     """
-    return self._total_tokens
+    return self._counter.get_total_tokens()
 ```
 
 ## Error Handling
@@ -291,26 +278,24 @@ def token_count(self) -> int:
 ### Exception Definition
 
 ```python
-class Dir2TextError(Exception):
-    """Base exception for dir2text."""
+class TokenizationError(Exception):
+    """Exception raised when token counting fails during execution."""
 
-class TokenizerError(Dir2TextError):
-    """Base class for tokenizer errors."""
 
-    def __init__(self, message: str, details: Optional[str] = None) -> None:
-        """Initialize with optional details."""
-        self.details = details
-        super().__init__(message)
+class BinaryFileError(Exception):
+    """Exception raised when a binary file is encountered and binary_action is RAISE."""
 
-class TokenizerNotAvailableError(TokenizerError):
-    """Raised when tokenizer is not installed."""
+    def __init__(self, file_path: str) -> None:
+        """Initialize the exception with the path to the binary file."""
+        self.file_path = file_path
+        super().__init__(f"Binary file detected: {file_path}")
 ```
 
 ### Error Handling Patterns
 
 ```python
 def process_safely(self, path: str) -> None:
-    """Process with comprehensive error handling."""
+    """Process a path, applying the permission action."""
     try:
         self._process(path)
     except FileNotFoundError as e:
@@ -347,7 +332,7 @@ def test_file_system_tree_initialization(temp_directory):
     3. Attributes are properly set
     """
     fs_tree = FileSystemTree(str(temp_directory))
-    assert fs_tree.root_path == str(temp_directory)
+    assert fs_tree.root_path == Path(temp_directory)
     assert fs_tree._tree is None
 ```
 
@@ -372,6 +357,4 @@ class TestFileSystemTree:
 
 ## Next Steps
 
-- Read [Development Guide](development.md) for setup information
-- Check [Testing Guide](testing.md) for test writing
-- See [API Documentation](../api/core.md) for code examples
+- Read the [Development Guide](development.md) for setup information

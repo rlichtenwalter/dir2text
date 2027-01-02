@@ -8,18 +8,7 @@ from .base_rules import BaseExclusionRules
 class CompositeExclusionRules(BaseExclusionRules):
     """Composite exclusion rules that combine multiple rule types.
 
-    This class allows combining different types of exclusion rules (e.g., Git rules,
-    size rules, time-based rules) into a single unified interface. A path is excluded
-    if ANY of the constituent rules determines it should be excluded.
-
-    This follows the logical OR pattern: if any rule says "exclude", the file is excluded.
-    This is typically the desired behavior for exclusion rules.
-
-    The composite pattern allows for flexible combinations:
-    - Git rules + Size rules
-    - Size rules + Time rules
-    - All three together
-    - Any custom rule combinations
+    A path is excluded if ANY of the constituent rules excludes it.
 
     Attributes:
         rules (List[BaseExclusionRules]): List of constituent exclusion rules.
@@ -65,12 +54,12 @@ class CompositeExclusionRules(BaseExclusionRules):
                   the BaseExclusionRules interface.
 
         Raises:
-            ValueError: If rules list is empty or contains invalid rule types.
+            ValueError: If rules list is empty.
             TypeError: If any rule doesn't implement BaseExclusionRules.
 
         Note:
-            Rules are evaluated in the order provided. For performance, consider
-            placing faster rules (like size checks) before slower ones (like pattern matching).
+            Rules are evaluated in the order provided, up to the first one that excludes the
+            path. For performance, put rules that read the file system (like size checks) last.
         """
         if not rules:
             raise ValueError("At least one exclusion rule must be provided")
@@ -119,11 +108,6 @@ class CompositeExclusionRules(BaseExclusionRules):
         Returns:
             True if ANY of the constituent rules has rules configured,
             False if ALL constituent rules are empty.
-
-        Note:
-            This method checks if the constituent rules have a has_rules() method
-            and uses it if available. For rules that don't implement has_rules(),
-            assumes they have rules configured.
         """
         return any(rule.has_rules() for rule in self.rules)
 

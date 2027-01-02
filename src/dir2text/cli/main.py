@@ -16,10 +16,7 @@ Key Features:
     - Version information display
 
 Signal Handling Notes:
-    The module implements careful signal handling to ensure proper cleanup on interruption:
-    - SIGPIPE: Handled when output pipe is closed (e.g., when piping to `head`) on Unix-like systems
-    - SIGINT: Handled for clean exit on Ctrl+C
-    Both cases ensure proper cleanup and appropriate exit codes.
+    SIGPIPE (Unix-like systems) and SIGINT stop the run with exit codes 141 and 130.
 
 Exit Codes:
     0: Successful completion
@@ -33,7 +30,7 @@ Example:
     # Basic usage to process a directory
     $ dir2text /path/to/dir
 
-    # With exclusions and permissive error handling
+    # With exclusions and warnings for unreadable files
     $ dir2text /path/to/dir -e .gitignore -P warn
 
     # Display version information
@@ -203,9 +200,7 @@ def _fd_path(fd: int) -> str | None:
 def _build_exclusion_rules(git_rules: GitIgnoreExclusionRules, args: argparse.Namespace) -> BaseExclusionRules | None:
     """Build composite exclusion rules based on CLI arguments.
 
-    This function intelligently combines different types of exclusion rules
-    based on what was specified on the command line. It optimizes for performance
-    by avoiding unnecessary composition when only one rule type is needed.
+    Returns a single rule as it is, and a composite only when there are several.
 
     Args:
         git_rules: Git-based exclusion rules (may be empty if no -e/-i flags).

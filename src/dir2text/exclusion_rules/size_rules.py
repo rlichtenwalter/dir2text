@@ -39,14 +39,11 @@ class SizeExclusionRules(BaseExclusionRules):
     a specified size limit are excluded from processing. The size limit can
     be specified in human-readable format (e.g., '1GB', '500MB') or as raw bytes.
 
-    A root_dir must be provided to resolve relative paths passed by the tree
-    walker. Without it, relative paths would resolve against the current working
-    directory, which may differ from the directory being scanned.
+    Pass root_dir, the directory being scanned. Without it, relative paths passed by
+    the tree walker are looked up in the current working directory, and a file that is
+    not found there is not excluded.
 
-    For symbolic links, the behavior depends on whether the symlink target
-    should be followed:
-    - By default, checks the target file size (more meaningful for content filtering)
-    - The symlink file itself is typically very small (just the path to target)
+    For symbolic links, the size of the target is checked.
 
     Attributes:
         max_size_bytes (int): Maximum allowed file size in bytes.

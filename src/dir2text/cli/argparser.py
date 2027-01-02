@@ -83,26 +83,12 @@ def create_parser(exclusion_rules: BaseExclusionRules) -> argparse.ArgumentParse
         An ArgumentParser instance configured with dir2text's options.
     """
     description = """
-    dir2text: A utility for expressing directory contents in a format suitable for LLMs.
+    Print a directory tree and the contents of its files as XML or JSON, for use as
+    input to Large Language Models (LLMs).
 
-    This tool creates a comprehensive representation of a directory's structure and contents,
-    designed specifically for use with Large Language Models (LLMs). It combines directory
-    tree visualization with file contents in a format that preserves the relationship
-    between files while being easy for LLMs to process.
-
-    Key Features:
-    - Generates tree-style directory structure visualization
-    - Includes complete file contents with proper escaping
-    - Supports exclusion patterns (e.g., .gitignore rules)
-    - Optional token counting for LLM context management
-    - Memory-efficient streaming processing
-    - Multiple output formats (XML, JSON)
-    - Configurable permission error handling
-
-    Memory Usage:
-    The tool processes files in a streaming fashion, maintaining constant memory usage
-    regardless of the directory size. This makes it suitable for processing large
-    directories without loading everything into memory.
+    File contents are read in chunks, so memory use does not depend on file size. The
+    directory tree is held in memory and grows with the number of files. Nothing is
+    excluded by default, including the .git directory of a repository.
     """
 
     epilog = """
@@ -114,7 +100,8 @@ def create_parser(exclusion_rules: BaseExclusionRules) -> argparse.ArgumentParse
       dir2text -L /path/to/project
 
       # Exclude files matching patterns from one or more exclusion files
-      dir2text -e .gitignore /path/to/project
+      # (their paths are relative to the current directory)
+      dir2text -e .gitignore -i ".git/" /path/to/project
       dir2text -e .gitignore -e .npmignore -e custom-ignore /path/to/project
 
       # Exclude files directly using gitignore-style patterns
@@ -134,8 +121,8 @@ def create_parser(exclusion_rules: BaseExclusionRules) -> argparse.ArgumentParse
       # Enable token counting for LLM context management
       dir2text -t gpt-4 /path/to/project
 
-      # Generate JSON output and save to file
-      dir2text --format json -o output.json /path/to/project
+      # Write one JSON object per line, without the plain-text tree
+      dir2text -T --format json -o output.jsonl /path/to/project
 
       # Process with different permission handling
       dir2text -P warn /path/to/project    # Continue with warnings
@@ -143,8 +130,8 @@ def create_parser(exclusion_rules: BaseExclusionRules) -> argparse.ArgumentParse
       dir2text -P ignore /path/to/project  # Skip silently (default)
 
       # Process with different binary file handling
-      dir2text -B ignore /path/to/project  # Skip binary files silently (default)
-      dir2text -B warn /path/to/project    # Skip binary files with warnings
+      dir2text -B ignore /path/to/project  # Leave out binary contents silently (default)
+      dir2text -B warn /path/to/project    # Leave out binary contents, with warnings
       dir2text -B encode /path/to/project  # Include binary files as base64
       dir2text -B fail /path/to/project    # Stop on binary files
 
@@ -158,7 +145,7 @@ def create_parser(exclusion_rules: BaseExclusionRules) -> argparse.ArgumentParse
       # Print summary to stdout
       dir2text -s stdout /path/to/project
 
-      # Include summary in the output file
+      # Append summary to the output file
       dir2text -s file -o output.txt /path/to/project
 
       # Display version information and exit
@@ -192,8 +179,8 @@ def create_parser(exclusion_rules: BaseExclusionRules) -> argparse.ArgumentParse
         metavar="FILE",
         action=ExclusionAction,
         help=(
-            "Path to exclusion file (e.g., .gitignore) for filtering files and directories "
-            "(can be specified multiple times)."
+            "Path to exclusion file (e.g., .gitignore), relative to the current directory. "
+            "Can be specified multiple times."
         ),
     )
     parser.add_argument(
@@ -269,7 +256,7 @@ def create_parser(exclusion_rules: BaseExclusionRules) -> argparse.ArgumentParse
         "--binary-action",
         choices=["ignore", "warn", "encode", "fail"],
         default="ignore",
-        help="How to handle binary files (default: ignore).",
+        help="How to handle binary files (default: ignore). With ignore and warn, they still appear in the tree.",
     )
     parser.add_argument(
         "-M",

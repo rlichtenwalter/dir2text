@@ -1,22 +1,19 @@
 # dir2text
 
-A Python library and command-line tool for expressing directory structures and
-file contents in formats suitable for Large Language Models (LLMs). It combines
-directory tree visualization with file contents in a memory-efficient, streaming
-format.
+A Python library and command-line tool that prints a directory tree and the
+contents of its files as XML or JSON, for use as input to Large Language Models
+(LLMs). File contents are streamed rather than loaded into memory.
 
 ## Features
 
 - Tree-style directory structure visualization
 - Complete file contents with proper escaping
-- Memory-efficient streaming processing
+- File contents streamed in chunks
 - Multiple output formats (XML, JSON)
-- Easy extensibility for new formats
 - Support for exclusion patterns (e.g., .gitignore rules)
-- Proper symbolic link handling and loop detection
+- Symbolic links shown as links, or followed with loop detection
 - Optional token counting for LLM context management
 - Summary reporting with configurable output destination
-- Safe handling of large files and directories
 
 ## Installation
 
@@ -32,9 +29,10 @@ Install with token counting support (for LLM context management):
 pip install "dir2text[token_counting]"
 ```
 
-**Note:** The `token_counting` feature requires the `tiktoken` package, which
-needs a Rust compiler (e.g., `rustc`) and Cargo to be available during
-installation.
+**Note:** The `token_counting` extra installs `tiktoken`, which has prebuilt
+wheels for common platforms. A Rust compiler is needed only where no wheel
+exists. `tiktoken` downloads each encoding the first time it is used, so the
+first run needs network access.
 
 ## Usage
 
@@ -49,7 +47,7 @@ dir2text /path/to/project
 dir2text --version
 
 # Exclude files matching patterns from one or more exclusion files
-dir2text -e .gitignore /path/to/project
+dir2text -e .gitignore -i ".git/" /path/to/project
 dir2text -e .gitignore -e .npmignore -e custom-ignore /path/to/project
 
 # Exclude files with direct patterns
@@ -58,8 +56,8 @@ dir2text -i "*.pyc" -i "node_modules/" /path/to/project
 # Enable token counting for LLM context management
 dir2text -t gpt-4 /path/to/project
 
-# Generate JSON output and save to file
-dir2text -f json -o output.json /path/to/project
+# Write one JSON object per line (-T leaves out the plain-text tree)
+dir2text -T -f json -o output.jsonl /path/to/project
 
 # Follow symbolic links
 dir2text -L /path/to/project
@@ -69,11 +67,17 @@ dir2text -T /path/to/project     # Skip tree visualization
 dir2text -C /path/to/project     # Skip file contents
 
 # Handle binary files
-dir2text -B ignore /path/to/project   # Skip binary files silently (default)
-dir2text -B warn /path/to/project     # Skip binary files with warnings
+dir2text -B ignore /path/to/project   # Leave out binary contents silently (default)
+dir2text -B warn /path/to/project     # Leave out binary contents, with warnings
 dir2text -B encode /path/to/project   # Include binary files as base64
 dir2text -B fail /path/to/project     # Stop on binary files
 ```
+
+The path given to `-e` is relative to the current directory, not to the scanned
+directory. Its patterns are matched against paths relative to the scanned
+directory. Only the files you name are read, so nested `.gitignore` files have
+no effect. dir2text excludes nothing by default: to leave out the Git data of a
+repository, add `-i ".git/"`.
 
 ### Symbolic Link Handling
 
@@ -83,8 +87,8 @@ By default, symbolic links are represented as symlinks without following them:
 dir2text /path/to/project
 ```
 
-This shows symlinks clearly marked with their targets in the tree output, and as
-separate elements in content output.
+This shows symlinks with their targets in the tree output, and as separate
+elements in content output.
 
 To follow symbolic links during traversal (similar to Unix `find -L`):
 
@@ -92,8 +96,8 @@ To follow symbolic links during traversal (similar to Unix `find -L`):
 dir2text -L /path/to/project
 ```
 
-This includes the content that symlinks point to, while still protecting against
-symlink loops.
+This includes the content that symlinks point to. Links that would loop are left
+out.
 
 ### Summary Reporting
 
@@ -108,7 +112,7 @@ dir2text -s stderr /path/to/project
 # Print summary to stdout
 dir2text -s stdout /path/to/project
 
-# Include summary in the output file
+# Append summary to the output file
 dir2text -s file -o output.txt /path/to/project
 
 # Include token counts in summary by specifying a tokenizer model
@@ -118,6 +122,10 @@ dir2text -s stderr -t gpt-4 /path/to/project
 Summary includes counts of directories, files, symlinks, lines, and characters.
 Token counts are only included when a tokenizer model is specified with the `-t`
 option.
+
+Line, token and character counts cover the tree and the file contents as
+printed, but not the XML tags or JSON wrappers, so the full output is somewhat
+larger than the counts.
 
 ### Python API
 
@@ -130,7 +138,7 @@ from dir2text.exclusion_rules.git_rules import GitIgnoreExclusionRules
 # Create exclusion rules (optional)
 rules = GitIgnoreExclusionRules()
 rules.add_rule("*.pyc")  # Add rules directly
-# OR load from files
+# And/or load them from a file (path relative to the current directory)
 rules.load_rules(".gitignore")
 
 # Initialize the analyzer
@@ -149,7 +157,7 @@ print(f"Processed {analyzer.file_count} files in {analyzer.directory_count} dire
 print(f"Found {analyzer.symlink_count} symbolic links")
 ```
 
-Memory-efficient processing with token counting:
+Streaming to a file with token counting:
 
 ```python
 from dir2text import StreamingDir2Text
@@ -159,7 +167,7 @@ from dir2text.exclusion_rules.git_rules import GitIgnoreExclusionRules
 rules = GitIgnoreExclusionRules()
 rules.load_rules(".gitignore")
 rules.load_rules(".npmignore")
-rules.add_rule("custom.ignore")
+rules.load_rules("custom.ignore")
 
 # Initialize with options
 analyzer = StreamingDir2Text(
@@ -171,10 +179,8 @@ analyzer = StreamingDir2Text(
     binary_action="ignore"  # How to handle binary files: "ignore", "raise", or "encode"
 )
 
-# Process content incrementally
-with open("output.json", "w") as f:
-    for line in analyzer.stream_tree():
-        f.write(line)
+# Write one JSON object per line
+with open("output.jsonl", "w", encoding="utf-8") as f:
     for chunk in analyzer.stream_contents():
         f.write(chunk)
 
@@ -222,42 +228,35 @@ def example():
 <symlink path="docs/api.md" target="../README.md" />
 ```
 
+The output has no root element. To parse it as XML, leave out the tree with `-T`
+and wrap the output in an element of your own.
+
 ### JSON Format
 
 ```json
-{
-  "type": "file",
-  "path": "relative/path/to/file.py",
-  "content_type": "text",
-  "content": "def example():\n    print(\"Hello, world!\")",
-  "tokens": 150
-}
-{
-  "type": "symlink",
-  "path": "docs/api.md",
-  "target": "../README.md"
-}
+{"type": "file", "path": "relative/path/to/file.py", "content_type": "text", "content": "def example():\n    print(\"Hello, world!\")\n", "tokens": 150}
+{"type": "symlink", "path": "docs/api.md", "target": "../README.md"}
 ```
+
+Each file or symlink is one JSON object on its own line (JSON Lines). Unless it
+is turned off with `-T`, the directory tree comes first as plain text.
 
 ## Signal Handling
 
-When using dir2text as a command-line tool, it handles system signals gracefully
-to ensure proper resource management and clean exits:
+The command-line tool handles two signals:
 
-- **SIGPIPE**: When piping output to programs like `head`, `less`, or `grep`
-  that may terminate before reading all input, dir2text detects the closed pipe
-  and exits cleanly without error messages.
-- **SIGINT** (Ctrl+C): Properly handles user interruption, ensuring all
-  resources are cleaned up.
+- **SIGPIPE**: When a program such as `head` or `less` closes the pipe before
+  reading all the output, dir2text stops with exit status 141 and prints no
+  error.
+- **SIGINT** (Ctrl+C): dir2text stops with exit status 130.
 
-This means you can safely pipe dir2text output to other commands without
-worrying about error messages when those commands exit:
+For example:
 
 ```bash
 # The first 10 lines of output
 dir2text /path/to/project | head -n 10
 
-# Only files containing "function"
+# Only output lines containing "function"
 dir2text /path/to/project | grep "function"
 ```
 
@@ -269,7 +268,8 @@ dir2text /path/to/project | grep "function"
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) for dependency
   management
 - Git for version control
-- Optional: Rust compiler and Cargo (for token counting feature)
+- Optional: Rust compiler and Cargo (only if `tiktoken` has no prebuilt wheel
+  for your platform)
 
 ### Setup
 
@@ -312,9 +312,10 @@ uv run pytest tests/integration/test_cli.py --run-cli-tests
 
 The project uses a two-tier hook strategy:
 
-- **On commit**: Auto-formatting with ruff (fix + format)
-- **On push**: Linting, format check, type checking, unit tests, and integration
-  tests
+- **On commit**: ruff (fix and format), prettier for Markdown, gitleaks and file
+  checks
+- **On push**: markdownlint, linting, format check, type check, dependency and
+  security checks, unit tests and integration tests
 
 Hooks run automatically after setup. To run all hooks manually:
 
@@ -327,27 +328,33 @@ make check-push     # Push-stage hooks
 
 CI runs automatically on pushes and pull requests to `main`:
 
-1. **Lint & Format** — ruff check + format verification
-2. **Type Check** — pyright strict mode
-3. **Test Matrix** — pytest across Python 3.11, 3.12, 3.13, 3.14
-4. **Build** — package build + wheel verification
+1. **Quality**: all pre-commit hooks, both stages
+2. **Lint & Format**: ruff check and format check
+3. **Type Check**: pyright in strict mode
+4. **Test**: pytest on Python 3.11, 3.12, 3.13 and 3.14
+5. **Build**: package build and wheel check
+6. **Secret Scan**: gitleaks over the tree
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome.
 
 1. Fork the repository
-2. Create a new branch (`git checkout -b feature/amazing-feature`)
+2. Create a new branch (`git checkout -b feature/short-description`)
 3. Make your changes
-4. Run the quality checks (see above)
-5. Commit your changes (`git commit -m 'Add some amazing feature'`)
-6. Push to the branch (`git push origin feature/amazing-feature`)
-7. Open a Pull Request
+4. Add a changelog fragment (see the
+   [Development Guide](docs/contributing/development.md#changelog-fragments))
+5. Run the quality checks (see above)
+6. Commit your changes with a conventional message
+   (`git commit -m "feat: add short description"`)
+7. Push to the branch (`git push origin feature/short-description`)
+8. Open a Pull Request
 
 ## Requirements
 
 - Python 3.11+
-- Optional: Rust compiler and Cargo (for token counting feature)
+- Optional: Rust compiler and Cargo (only if `tiktoken` has no prebuilt wheel
+  for your platform)
 
 ## License
 
@@ -363,53 +370,42 @@ for details.
 - Token counting functionality is provided by OpenAI's
   [tiktoken](https://github.com/openai/tiktoken)
 
-## Project Status
-
-This project is actively maintained. Issues and pull requests are welcome.
-
 ## FAQ
 
-**Q: Why use streaming processing?** A: Streaming allows processing of large
-directories and files with constant memory usage, making it suitable for
-processing repositories of any size.
+**Q: Why use streaming processing?** A: File contents are read in chunks, so
+memory use does not depend on file size. The directory tree is held in memory
+and grows with the number of files.
 
 **Q: How does dir2text handle symbolic links?** A: By default, dir2text
 represents symlinks as symbolic links in both tree and content output without
 following them. With the `-L` option, it follows symlinks similar to Unix tools
 like `find -L`. With `-L`, links that would loop are left out.
 
-**Q: Can I use this with binary files?** A: Yes! dir2text provides flexible
-binary file handling with the `-B/--binary-action` option:
+**Q: Can I use this with binary files?** A: Yes, with the `-B/--binary-action`
+option:
 
-- `ignore` (default): Skip binary files silently
-- `warn`: Skip binary files with warnings to stderr
+- `ignore` (default): Leave out binary contents silently
+- `warn`: Leave out binary contents, with a warning on stderr for each file
 - `encode`: Include binary files as base64-encoded content
 - `fail`: Stop processing when a binary file is encountered
 
-You can also exclude binary files entirely using the exclusion rules feature for
-better performance.
+With `ignore` and `warn`, binary files still appear in the tree and the file
+count. To leave them out entirely, exclude them with `-i` or `-e`.
 
-**Q: What models are supported for token counting?** A: The token counting
-feature uses OpenAI's tiktoken library with the following primary models and
-encodings:
+**Q: What models are supported for token counting?** A: Any model name that
+OpenAI's tiktoken library knows, for example:
 
-- cl100k_base encoding:
-  - GPT-4 models (gpt-4, gpt-4-32k)
-  - GPT-3.5-Turbo models (gpt-3.5-turbo)
-- p50k_base encoding:
-  - Text Davinci models (text-davinci-003)
+- `gpt-4o` (o200k_base encoding)
+- `gpt-4` and `gpt-3.5-turbo` (cl100k_base encoding)
+- `text-davinci-003` (p50k_base encoding)
 
-For other language models, using a similar model's tokenizer (like gpt-4) can
-provide useful approximations of token counts. While the counts may not exactly
-match your target model's tokenization, they can give a good general estimate.
-The default model is "gpt-4", which uses cl100k_base encoding and provides a
-good general-purpose tokenization.
+There is no default model: tokens are counted only when you name one. For other
+language models, a similar model's tokenizer gives an estimate.
 
 **Q: What happens if I specify a model that doesn't have a dedicated
-tokenizer?** A: The library will suggest using a well-supported model like
-'gpt-4' or 'text-davinci-003' for token counting. While token counts may not
-exactly match your target model, they can provide useful approximations for most
-modern language models.
+tokenizer?** A: The run stops with an error that names models you can use
+instead. The command-line tool exits with status 1, and the library raises
+`ValueError`.
 
 **Q: How can I control where summary information is displayed?** A: Use the
 `-s/--summary` option to control where summary information is displayed:
@@ -419,9 +415,9 @@ modern language models.
 - `-s file`: Include summary in the output file (requires `-o`)
 
 **Q: Is token counting required for summary reporting?** A: No. Basic statistics
-(e.g., file count, directory count, etc.,) are available without token counting.
-Including token counts in summary requires the `-t/--tokenizer` option to be
-specified along with `-s/--summary`.
+(directories, files, symlinks, lines and characters) are available without token
+counting. Including token counts in summary requires the `-t/--tokenizer` option
+to be specified along with `-s/--summary`.
 
 ## Contact
 

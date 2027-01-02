@@ -1,34 +1,24 @@
 # Creating Custom Exclusion Rules
 
-This guide covers the creation and implementation of custom exclusion rules for
-dir2text. Learn how to control which files and directories are processed based
-on your specific needs.
+This guide shows how to use the built-in exclusion rules and how to write your
+own.
 
 ## Built-in Rule Types
-
-dir2text includes several built-in exclusion rule types:
 
 - **GitIgnoreExclusionRules**: Pattern-based exclusions using .gitignore syntax
 - **SizeExclusionRules**: Size-based exclusions for filtering large files
 - **CompositeExclusionRules**: Combines multiple rule types
-
-You can use these built-in rules or create your own custom implementations.
 
 ## Basic Implementation
 
 ### Using Built-in Size-Based Rules
 
 ```python
+from dir2text import StreamingDir2Text
 from dir2text.exclusion_rules.size_rules import SizeExclusionRules
 
-# Create size rules with human-readable formats
-rules = SizeExclusionRules("50MB")     # 50 megabytes
-rules = SizeExclusionRules("1.5GB")    # 1.5 gigabytes
-rules = SizeExclusionRules("2GiB")     # 2 gibibytes (binary)
-rules = SizeExclusionRules(1048576)    # 1 MiB in bytes
-
-# Use with dir2text
-from dir2text import StreamingDir2Text
+# The limit can be "50MB", "1.5GB", "2GiB" (binary) or a number of bytes
+rules = SizeExclusionRules("50MB", root_dir="/path/to/project")
 
 analyzer = StreamingDir2Text(
     directory="/path/to/project",
@@ -36,62 +26,79 @@ analyzer = StreamingDir2Text(
 )
 ```
 
+Always pass `root_dir`, the directory being scanned. Without it, paths are
+looked up in the current directory, and a file that is not found there is not
+excluded.
+
 ### Custom Size-Based Rule Implementation
 
-If you need custom size behavior, you can implement your own:
+A rule must implement `exclude` and `has_rules`. `exclude` receives a path
+relative to the scanned directory, so a rule that reads the file system needs to
+know that directory:
 
 ```python
-import os
 from pathlib import Path
-from typing import List, Union
 
 from dir2text.exclusion_rules.base_rules import BaseExclusionRules
 
+
 class CustomSizeRules(BaseExclusionRules):
-    def __init__(self, max_size_bytes: int):
+    def __init__(self, max_size_bytes: int, root_dir: str):
         self.max_size = max_size_bytes
+        self.root_dir = Path(root_dir)
 
     def exclude(self, path: str) -> bool:
         try:
-            path_obj = Path(path)
+            path_obj = self.root_dir / path
             if not path_obj.is_file():
                 return False
             return path_obj.stat().st_size > self.max_size
         except OSError:
             return False  # Don't exclude if we can't check size
 
-    def load_rules(self, rules_files: Union[str, List[str]]) -> None:
-        # Implementation for loading size limits from files
-        pass
+    def has_rules(self) -> bool:
+        return True
 
-    def add_rule(self, rule: str) -> None:
-        # Implementation for adding size rules
-        pass
 
 # Usage
-rules = CustomSizeRules(1_000_000)  # 1MB limit
+rules = CustomSizeRules(1_000_000, root_dir="/path/to/project")  # 1MB limit
 ```
+
+`load_rules` and `add_rule` are optional. The base class versions raise
+`NotImplementedError`.
+
+Overriding `exclude_entry(path, is_dir)` is optional too. The tree calls it for
+each file and directory it finds, and by default it calls `exclude`, so override
+it only if files and directories need different treatment.
 
 ### Time-Based Rule
 
 ```python
-import os
 import time
-from typing import List, Union
+from pathlib import Path
+
+from dir2text.exclusion_rules.base_rules import BaseExclusionRules
+
 
 class TimeBasedExclusionRules(BaseExclusionRules):
-    def __init__(self, max_age_days: float = 30):
+    def __init__(self, root_dir: str, max_age_days: float = 30):
+        self.root_dir = Path(root_dir)
         self.max_age = max_age_days * 86400  # Convert to seconds
         self.reference_time = time.time()
 
     def exclude(self, path: str) -> bool:
         try:
-            mtime = os.path.getmtime(path)
-            return (self.reference_time - mtime) > self.max_age
+            path_obj = self.root_dir / path
+            if not path_obj.is_file():
+                return False  # An old directory can contain new files
+            return (self.reference_time - path_obj.stat().st_mtime) > self.max_age
         except OSError:
             return False
 
-    def load_rules(self, rules_files: Union[str, List[str]]) -> None:
+    def has_rules(self) -> bool:
+        return True
+
+    def load_rules(self, rules_files: str | list[str]) -> None:
         # Convert to list if it's a single string
         if isinstance(rules_files, str):
             rules_files = [rules_files]
@@ -99,15 +106,12 @@ class TimeBasedExclusionRules(BaseExclusionRules):
         for rules_file in rules_files:
             with open(rules_file) as f:
                 days = float(f.read().strip())
-                # Use the smallest age (most restrictive) from multiple files
-                new_age = days * 86400
-                if hasattr(self, 'max_age'):
-                    self.max_age = min(self.max_age, new_age)
-                else:
-                    self.max_age = new_age
+            # Use the smallest age (most restrictive) from multiple files
+            self.max_age = min(self.max_age, days * 86400)
+
 
 # Usage
-rules = TimeBasedExclusionRules(30)  # 30 days
+rules = TimeBasedExclusionRules("/path/to/project", max_age_days=30)
 ```
 
 ## Advanced Implementations
@@ -115,13 +119,14 @@ rules = TimeBasedExclusionRules(30)  # 30 days
 ### Using Built-in Composite Rules
 
 ```python
+from dir2text import StreamingDir2Text
+from dir2text.exclusion_rules.composite_rules import CompositeExclusionRules
 from dir2text.exclusion_rules.git_rules import GitIgnoreExclusionRules
 from dir2text.exclusion_rules.size_rules import SizeExclusionRules
-from dir2text.exclusion_rules.composite_rules import CompositeExclusionRules
 
 # Combine Git exclusions with size limits
 git_rules = GitIgnoreExclusionRules(".gitignore")
-size_rules = SizeExclusionRules("100MB")
+size_rules = SizeExclusionRules("100MB", root_dir="/path/to/project")
 
 composite = CompositeExclusionRules([git_rules, size_rules])
 
@@ -130,47 +135,21 @@ analyzer = StreamingDir2Text(
     directory="/path/to/project",
     exclusion_rules=composite
 )
+
+# Files are excluded if they match Git patterns OR exceed the size limit
+print(f"Processing {analyzer.file_count} files...")
+tree_output = "".join(analyzer.stream_tree())
+content_output = "".join(analyzer.stream_contents())
 ```
 
-### Custom Composite Rules Implementation
-
-```python
-from typing import List, Union
-from dir2text.exclusion_rules.base_rules import BaseExclusionRules
-
-class CustomCompositeRules(BaseExclusionRules):
-    def __init__(self, rules: List[BaseExclusionRules]):
-        if not rules:
-            raise ValueError("At least one rule must be provided")
-        self.rules = rules
-
-    def exclude(self, path: str) -> bool:
-        # Returns True if ANY rule matches (logical OR)
-        return any(rule.exclude(path) for rule in self.rules)
-
-    def load_rules(self, rules_files: Union[str, List[str]]) -> None:
-        # Propagate to all constituent rules
-        for rule in self.rules:
-            rule.load_rules(rules_files)
-
-    def add_rule(self, rule: str) -> None:
-        # Propagate to all constituent rules
-        for rule_obj in self.rules:
-            rule_obj.add_rule(rule)
-
-# Usage - combines multiple rule types
-rules = CustomCompositeRules([
-    SizeExclusionRules("50MB"),
-    TimeBasedExclusionRules(30)  # Your custom time-based rules
-])
-```
+A composite can hold custom rules as well. It stops at the first rule that
+excludes a path, so put rules that read the file system last.
 
 ### Supporting Multiple Rule Files
 
-When implementing custom exclusion rules, it's important to properly handle
-multiple rule files. Your implementation should:
+If your rule supports `load_rules`, the method should:
 
-1. Accept either a single file path or a list of file paths in `load_rules`
+1. Accept either a single file path or a list of file paths
 2. Process each file according to your rule logic
 3. Determine how rules from multiple files interact (e.g., most restrictive
    wins, last rule wins)
@@ -178,18 +157,14 @@ multiple rule files. Your implementation should:
 Example pattern for handling multiple files:
 
 ```python
-def load_rules(self, rules_files: Union[str, List[str]]) -> None:
+def load_rules(self, rules_files: str | list[str]) -> None:
     # Normalize input to a list
     if isinstance(rules_files, str):
         rules_files = [rules_files]
 
-    # Process each file
+    # Process each file (open raises FileNotFoundError if it does not exist)
     for rules_file in rules_files:
-        if not os.path.exists(rules_file):
-            raise FileNotFoundError(f"Rules file not found: {rules_file}")
-
-        # Load and apply rules from this file
-        with open(rules_file, 'r') as f:
+        with open(rules_file) as f:
             # Process the file contents according to your rule logic
             pass  # Your implementation here
 ```
@@ -198,111 +173,59 @@ def load_rules(self, rules_files: Union[str, List[str]]) -> None:
 
 ### Caching Rules
 
+A scan checks most paths only once, so a cache helps only if you use the same
+rules object for several scans.
+
 ```python
 from functools import lru_cache
+
+from dir2text.exclusion_rules.base_rules import BaseExclusionRules
+
 
 class CachedExclusionRules(BaseExclusionRules):
     def __init__(self, base_rules: BaseExclusionRules):
         self.base_rules = base_rules
+        self._cached_entry = lru_cache(maxsize=1000)(base_rules.exclude_entry)
 
-    @lru_cache(maxsize=1000)
     def exclude(self, path: str) -> bool:
         return self.base_rules.exclude(path)
 
-    def load_rules(self, rules_files: Union[str, List[str]]) -> None:
+    def exclude_entry(self, path: str, is_dir: bool) -> bool:
+        return self._cached_entry(path, is_dir)
+
+    def has_rules(self) -> bool:
+        return self.base_rules.has_rules()
+
+    def load_rules(self, rules_files: str | list[str]) -> None:
         self.base_rules.load_rules(rules_files)
-        self.exclude.cache_clear()
+        self._cached_entry.cache_clear()
+
+    def add_rule(self, rule: str) -> None:
+        self.base_rules.add_rule(rule)
+        self._cached_entry.cache_clear()
 ```
+
+A rule that wraps another one should pass on `exclude_entry` as well as
+`exclude`. Otherwise `GitIgnoreExclusionRules` does not match exactly as Git
+does.
 
 ## Best Practices
 
-### 1. Rule Design
-
-- Keep rules focused and single-purpose
-- Use composition for complex rules
-- Implement clear error handling
-- Document rule behavior
-- Support multiple rule files
-
-### 2. Performance
-
-- Cache expensive operations
-- Optimize pattern matching
-- Use fast checks first
-- Monitor memory usage
-
-### 3. Error Handling
-
-- Handle file system errors gracefully
-- Provide meaningful error messages
-- Fail safely (don't exclude on errors)
-
-### 4. Multiple Rule Files
-
-- Define clear precedence rules when combining multiple files
-- Document how rules interact when using multiple sources
-- Consider order-dependent behavior for negation patterns
+Decide what `exclude` returns when a check fails. Returning `False` keeps the
+file in the output. Return `True` if the file could hold something that must not
+be printed.
 
 ## API Usage Examples
-
-### Simple Size Filtering
-
-```python
-from dir2text import StreamingDir2Text
-from dir2text.exclusion_rules.size_rules import SizeExclusionRules
-
-# Filter files larger than 10MB
-rules = SizeExclusionRules("10MB")
-
-analyzer = StreamingDir2Text(
-    directory="/path/to/project",
-    exclusion_rules=rules
-)
-
-# Process with size filtering
-for line in analyzer.stream_tree():
-    print(line, end='')
-
-for chunk in analyzer.stream_contents():
-    print(chunk, end='')
-```
-
-### Combining Git and Size Rules
-
-```python
-from dir2text import StreamingDir2Text
-from dir2text.exclusion_rules.git_rules import GitIgnoreExclusionRules
-from dir2text.exclusion_rules.size_rules import SizeExclusionRules
-from dir2text.exclusion_rules.composite_rules import CompositeExclusionRules
-
-# Set up individual rules
-git_rules = GitIgnoreExclusionRules(".gitignore")
-size_rules = SizeExclusionRules("50MB")
-
-# Combine them
-composite = CompositeExclusionRules([git_rules, size_rules])
-
-# Use with analyzer
-analyzer = StreamingDir2Text(
-    directory="/path/to/project",
-    exclusion_rules=composite,
-    tokenizer_model="gpt-4"  # Optional token counting
-)
-
-# Files are excluded if they match Git patterns OR exceed size limit
-print(f"Processing {analyzer.file_count} files...")
-tree_output = "".join(analyzer.stream_tree())
-content_output = "".join(analyzer.stream_contents())
-```
 
 ### Dynamic Rule Management
 
 ```python
 from dir2text.exclusion_rules.composite_rules import CompositeExclusionRules
+from dir2text.exclusion_rules.git_rules import GitIgnoreExclusionRules
 from dir2text.exclusion_rules.size_rules import SizeExclusionRules
 
 # Start with basic size rules
-size_rules = SizeExclusionRules("100MB")
+size_rules = SizeExclusionRules("100MB", root_dir="/path/to/project")
 composite = CompositeExclusionRules([size_rules])
 
 # Add more rules dynamically
@@ -331,7 +254,7 @@ from dir2text import StreamingDir2Text
 from dir2text.exclusion_rules.size_rules import SizeExclusionRules
 
 # Configure with multiple parameters
-rules = SizeExclusionRules("25MB")
+rules = SizeExclusionRules("25MB", root_dir="/path/to/project")
 
 analyzer = StreamingDir2Text(
     directory="/path/to/project",
@@ -342,15 +265,12 @@ analyzer = StreamingDir2Text(
     permission_action="warn"        # Warn on permission errors
 )
 
-# Get comprehensive metrics
+# Counts available before streaming
 print(f"Directories: {analyzer.directory_count}")
 print(f"Files: {analyzer.file_count}")
 print(f"Symlinks: {analyzer.symlink_count}")
 
-# Stream with progress tracking
-total_lines = 0
 for line in analyzer.stream_tree():
-    total_lines += 1
     print(line, end='')
 
 for chunk in analyzer.stream_contents():

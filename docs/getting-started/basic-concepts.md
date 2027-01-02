@@ -2,16 +2,8 @@
 
 ## Overview
 
-dir2text is designed to convert directory structures into text representations
-suitable for Large Language Models (LLMs) and other analysis tasks. It combines
-several key features:
-
-- Directory tree visualization
-- File content extraction
-- GitIgnore-style exclusion rules
-- Optional token counting for LLMs
-- Memory-efficient streaming processing
-- Symbolic link representation and handling
+dir2text prints a directory tree and the contents of its files as text for Large
+Language Models (LLMs) and other analysis tasks.
 
 ## Directory Trees
 
@@ -29,8 +21,6 @@ project/
 └── README.md
 ```
 
-Key features:
-
 - Directories marked with trailing `/`
 - Files shown without trailing markers
 - Symbolic links marked with an arrow (`→`) and target path
@@ -39,13 +29,8 @@ Key features:
 
 ### Tree Building
 
-Trees are built with these characteristics:
-
-- Lazy loading (built only when accessed)
-- Memory-efficient processing
-- Proper symlink handling and loop detection
-- Permission error handling
-- Consistent sorting
+`FileSystemTree` builds the tree when it is first needed and then keeps it in
+memory. `StreamingDir2Text` and `Dir2Text` build it when they are created.
 
 ## Content Processing
 
@@ -71,15 +56,16 @@ def main():
 Note: Token counts are only included when token counting is enabled with a
 tokenizer model.
 
+Unless `-T` is given, the directory tree comes first as plain text. All files
+come next, then all symlinks. Binary files appear in the tree, but their
+contents are left out by default.
+
 ### Content Handling
 
-Content processing features:
-
-- Stream-based processing
-- Proper escaping for output format
+- Escaping for the output format
 - UTF-8 encoding (bytes that are not valid UTF-8 are replaced with U+FFFD)
 - Well-formed XML (characters XML 1.0 forbids, such as NUL, become U+FFFD)
-- Constant memory usage
+- Files read in chunks, so memory use does not depend on file size
 
 ## Symbolic Link Handling
 
@@ -92,7 +78,7 @@ dir2text offers two modes for handling symbolic links:
    - Links are included in content output as symlink elements
    - No duplicate content
 
-2. **Follow Mode** (`-L` option): Symbolic links are followed like directories
+2. **Follow Mode** (`-L` option): Symbolic links are followed
    - Target contents are processed as if they were part of the tree
    - Symlink loops are detected and prevented
    - Files may appear multiple times through different paths
@@ -117,9 +103,9 @@ project/
 
 ```text
 project/
-├── src/
+├── link_to_src/
 │   └── main.py
-└── link_to_src/
+└── src/
     └── main.py
 ```
 
@@ -138,20 +124,17 @@ def main():
 **Follow Mode (with `-L`):**
 
 ```xml
-<file path="src/main.py" content_type="text">
+<file path="link_to_src/main.py" content_type="text">
 def main():
     print("Hello, World!")
 </file>
-<file path="link_to_src/main.py" content_type="text">
+<file path="src/main.py" content_type="text">
 def main():
     print("Hello, World!")
 </file>
 ```
 
 ### Interaction with Exclusion Rules
-
-When symbolic links interact with exclusion rules, there are some important
-behaviors to understand:
 
 1. **Pattern matching for symlinks**:
    - Patterns like `build/` (with trailing slash) are intended to match
@@ -184,12 +167,9 @@ read. dir2text prints a warning to stderr for each one.
 
 ### Overview
 
-Exclusion rules filter out files and directories you don't want to process:
-
-- Built artifacts
-- Cache directories
-- Version control files
-- Binary files
+Exclusion rules filter out files and directories. dir2text excludes nothing by
+default, so the `.git/` directory of a repository is printed unless you exclude
+it.
 
 ### GitIgnore Support
 
@@ -209,6 +189,8 @@ dist/
 Supported patterns:
 
 - Basic globs (`*`, `?`)
+- Character classes (`[abc]`)
+- Any number of directories (`**`)
 - Directory markers (`dir/`)
 - Negation (`!important.txt`)
 - Comments (`# comment`)
@@ -217,20 +199,16 @@ Supported patterns:
 
 ### Purpose
 
-Token counting helps manage LLM context limits by:
-
-- Tracking token usage
-- Providing accurate counts
-- Supporting different models
-- Maintaining streaming efficiency
+Token counts show how much of a model's context window the output will use. They
+cover the tree and the file contents, but not the XML tags or JSON wrappers.
 
 ### Models and Encodings
 
-Token counting uses tiktoken's encodings when available:
+Any model name that tiktoken knows is accepted, for example:
 
-- GPT-4 models (cl100k_base encoding)
-- GPT-3.5-Turbo models (cl100k_base encoding)
-- Text Davinci models (p50k_base encoding)
+- `gpt-4o` (o200k_base encoding)
+- `gpt-4` and `gpt-3.5-turbo` (cl100k_base encoding)
+- `text-davinci-003` (p50k_base encoding)
 
 ```python
 from dir2text.token_counter import TokenCounter
@@ -246,13 +224,15 @@ Token counting is optional and must be explicitly enabled by specifying a model:
 
 - Line and character counts are always calculated
 - Token counts are only calculated when a tokenizer model is specified
-- Token counts appear as `None` when token counting is disabled
+- When token counting is disabled, the library returns `None` and the command
+  line omits the count
 
 ## Memory Management
 
 ### Streaming Design
 
-dir2text uses streaming to maintain constant memory usage:
+File contents are read and yielded in chunks. The directory tree is held in
+memory and grows with the number of files.
 
 ```python
 from dir2text import StreamingDir2Text
@@ -270,20 +250,14 @@ analyzer = StreamingDir2Text(
     tokenizer_model="gpt-4"  # Optional, enable token counting
 )
 
-# Process tree (memory-efficient)
+# Stream the tree
 for line in analyzer.stream_tree():
     print(line, end='')
 
-# Process contents (memory-efficient)
+# Stream the contents
 for chunk in analyzer.stream_contents():
     print(chunk, end='')
 ```
-
-Key features:
-
-- Constant memory usage
-- Chunk-based processing
-- No full content loading
 
 ## Permission Handling
 
@@ -322,8 +296,9 @@ tree = FileSystemTree(
 
 Behaviors:
 
-- IGNORE: Skip inaccessible items
-- WARN: Skip inaccessible items and log a warning for each
+- IGNORE: Leave out the contents of inaccessible items, which still appear in
+  the tree
+- WARN: The same, and log a warning for each item
 - RAISE: Stop on permission errors
 
 The action applies to directories that cannot be listed and to files that cannot
@@ -407,6 +382,6 @@ analyzer_follow = Dir2Text(
     follow_symlinks=True
 )
 
-# Print symlink count (only available in default mode)
+# Print symlink count (with follow_symlinks=True, only broken links are counted)
 print(f"Symlinks: {analyzer.symlink_count}")
 ```

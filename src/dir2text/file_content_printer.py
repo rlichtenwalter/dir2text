@@ -1,8 +1,7 @@
 """File content printer with streaming support.
 
 This module implements streaming content processing with proper formatting
-and optional content counting. It provides configurable encoding support
-for reading files while maintaining memory-efficient streaming behavior.
+and optional content counting. The encoding used to read files is configurable.
 """
 
 import base64
@@ -40,7 +39,7 @@ class FileInfo:
     redundant detection operations during file processing.
 
     Attributes:
-        path: Absolute path to the file.
+        path: Path to the file, including the root directory as given.
         relative_path: Relative path for display purposes.
         is_binary: True if file is binary, False if text, None if not yet determined.
     """
@@ -51,26 +50,16 @@ class FileInfo:
 
 
 class FileContentPrinter:
-    """Streams file content with consistent formatting while maintaining constant memory usage.
+    """Streams formatted file content.
 
-    This class coordinates between the filesystem tree and output formatting strategies to
-    produce formatted file content. Its architecture is fundamentally stream-based - files
-    are processed in chunks and passed through the formatting pipeline without requiring
-    the entire file content to be held in memory. This design enables processing of files
-    of arbitrary size while maintaining constant memory usage.
-
-    The streaming design is achieved through:
-    - Yielding individual file paths rather than collecting them
-    - Processing file content in fixed-size chunks using ChunkedFileReader
-    - Streaming formatted output piece by piece
-    - Maintaining constant memory usage regardless of file sizes
+    Files are read in chunks, so memory use does not depend on file size.
 
     Files are read using the specified encoding (UTF-8 by default) with configurable
     error handling for decode errors.
 
     Attributes:
         fs_tree (FileSystemTree): The filesystem tree to process.
-        tokenizer (Optional[TokenCounter]): Optional counter for content analysis.
+        tokenizer (Optional[TokenCounter]): Optional token, line and character counter.
         output_strategy (OutputStrategy): Strategy for formatting the output.
         encoding (str): The encoding to use when reading files.
         errors (str): How to handle encoding errors when reading files.
@@ -99,7 +88,7 @@ class FileContentPrinter:
             fs_tree: The filesystem tree to process.
             output_format: Either a string specifying the format ("xml" or "json")
                 or an OutputStrategy instance. Defaults to "xml".
-            tokenizer: Optional counter for content analysis. Defaults to None.
+            tokenizer: Optional token, line and character counter. Defaults to None.
             encoding: The encoding to use when reading files. Defaults to "utf-8".
             errors: How to handle encoding errors. Must be one of "strict" (raises error),
                 "ignore" (skips invalid bytes), or "replace" (replaces invalid bytes with
@@ -113,7 +102,6 @@ class FileContentPrinter:
             TypeError: If output_format is neither a string nor an OutputStrategy.
             LookupError: If the specified encoding is not available.
             UnicodeError: If the encoding validation test fails.
-            TokenizationError: If token counting is enabled but the tokenizer fails to initialize.
         """
         # Validate errors parameter
         if errors not in ("strict", "ignore", "replace"):
@@ -164,7 +152,7 @@ class FileContentPrinter:
         eliminating the need for redundant detection operations.
 
         Args:
-            file_path: Absolute path to the file.
+            file_path: Path to the file.
             relative_path: Relative path for display purposes.
 
         Returns:
@@ -186,7 +174,7 @@ class FileContentPrinter:
         """Count tokens in a file without storing its content.
 
         Args:
-            file_path: Absolute path to the file. Can be any path-like object.
+            file_path: Path to the file. Can be any path-like object.
             relative_path: Path relative to the root directory.
 
         Returns:
@@ -228,7 +216,7 @@ class FileContentPrinter:
         for text files.
 
         Args:
-            file_path: Absolute path to the binary file.
+            file_path: Path to the binary file.
             relative_path: Path relative to the root directory (for error messages).
 
         Returns:
@@ -264,7 +252,7 @@ class FileContentPrinter:
         """Stream a binary file's content as base64-encoded chunks.
 
         Args:
-            file_path: Absolute path to the file. Can be any path-like object.
+            file_path: Path to the file. Can be any path-like object.
             relative_path: Path relative to the root directory.
 
         Yields:
@@ -345,11 +333,10 @@ class FileContentPrinter:
     def _yield_wrapped_content(self, file_path: PathType, relative_path: str) -> Iterator[str]:
         """Stream a single file's content with appropriate formatting.
 
-        This method now serves as a compatibility wrapper around the optimized
-        _yield_wrapped_content_with_info method to eliminate code duplication.
+        Detects whether the file is binary, then calls _yield_wrapped_content_with_info.
 
         Args:
-            file_path: Absolute path to the file. Can be any path-like object.
+            file_path: Path to the file. Can be any path-like object.
             relative_path: Path relative to the root directory.
 
         Yields:
@@ -369,9 +356,7 @@ class FileContentPrinter:
     def _yield_wrapped_content_with_info(self, file_info: FileInfo) -> Iterator[str]:
         """Stream a single file's content using pre-computed binary detection results.
 
-        This method eliminates redundant binary detection by using results from FileInfo.
-        It provides the same functionality as _yield_wrapped_content but with better
-        performance and consistent error handling.
+        Uses the detection result in file_info, so the file is not checked again.
 
         Args:
             file_info: FileInfo containing file metadata and binary detection results.
@@ -462,8 +447,9 @@ class FileContentPrinter:
         portion of any file needs to be in memory at once.
 
         Yields:
-            Iterator[Tuple[str, str, Iterator[str]]]: Tuples of (absolute_path,
-                relative_path, content_iterator) where content_iterator yields formatted
+            Iterator[Tuple[str, str, Iterator[str]]]: Tuples of (path,
+                relative_path, content_iterator) where path includes the root directory as
+                given and content_iterator yields formatted
                 chunks of the file's content. A file that cannot be opened for lack of
                 permission still gets a tuple: its iterator yields nothing under the
                 IGNORE and WARN permission actions (WARN also logs), and raises
