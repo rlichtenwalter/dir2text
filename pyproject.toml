@@ -1,6 +1,6 @@
 [project]
 name = "dir2text"
-version = "3.7.1"
+version = "3.8.0"
 description = "Prints a directory tree and the contents of its files as XML or JSON, for use as input to Large Language Models (LLMs)."
 readme = "README.md"
 license = "MIT"
