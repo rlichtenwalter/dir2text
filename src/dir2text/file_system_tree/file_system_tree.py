@@ -51,7 +51,7 @@ class FileSystemTree:
         - RAISE: Immediately raise PermissionError when access is denied
 
     Attributes:
-        root_path (PathType): The absolute path to the root directory.
+        root_path (Path): Path to the root directory, as given.
         exclusion_rules (Optional[BaseExclusionRules]): Rules for excluding files/directories.
         permission_action (PermissionAction): How to handle permission errors.
         follow_symlinks (bool): Whether to follow symbolic links during traversal.
@@ -61,10 +61,10 @@ class FileSystemTree:
         >>> tree = FileSystemTree(".")  # doctest: +SKIP
         >>> # Print the complete tree
         >>> print(tree.get_tree_representation())  # doctest: +SKIP
-        .
-        ├── file1.txt
-        └── subdir/
-            └── file2.txt
+        myproject/
+        ├── subdir/
+        │   └── file2.txt
+        └── file1.txt
     """
 
     def __init__(
@@ -117,7 +117,7 @@ class FileSystemTree:
             >>> tree = FileSystemTree(".")  # doctest: +SKIP
             >>> root = tree.get_tree()  # doctest: +SKIP
             >>> root.name  # doctest: +SKIP
-            '.'
+            'myproject'
         """
         if self._tree is None:
             self._build_tree()
@@ -416,14 +416,14 @@ class FileSystemTree:
     def iterate_files(self) -> Iterator[tuple[str, str]]:
         """Iterate over all files in the tree.
 
-        Yields each file's absolute path and path relative to the root directory.
-        Files are yielded in sorted order (by directory, then filename).
+        Yields each file's path, including the root directory as given, and its path relative
+        to the root directory. Files are yielded in the order in which the tree is printed.
 
         If follow_symlinks is False (default), symlinks are not included in the iteration.
         If follow_symlinks is True, symlink targets are followed and included in the iteration.
 
         Yields:
-            Pairs of (absolute_path, relative_path) for each file.
+            Pairs of (path, relative_path) for each file.
 
         Raises:
             PermissionError: If access is denied and permission_action is RAISE.
@@ -432,8 +432,8 @@ class FileSystemTree:
             >>> tree = FileSystemTree("src")  # doctest: +SKIP
             >>> for abs_path, rel_path in tree.iterate_files():  # doctest: +SKIP
             ...     print(f"{rel_path}")
-            main.py
             utils/helpers.py
+            main.py
         """
         if self._tree is None:
             self._build_tree()
@@ -444,14 +444,14 @@ class FileSystemTree:
     def iterate_symlinks(self) -> Iterator[tuple[str, str, str]]:
         """Iterate over all symlinks in the tree.
 
-        Yields each symlink's absolute path, path relative to the root directory,
-        and the symlink target.
+        Yields each symlink's path, including the root directory as given, its path relative
+        to the root directory, and the symlink target.
 
         When follow_symlinks is True, only links whose target does not exist are yielded,
         because the others are shown as their targets.
 
         Yields:
-            Tuples of (absolute_path, relative_path, target) for each symlink.
+            Tuples of (path, relative_path, target) for each symlink.
 
         Raises:
             PermissionError: If access is denied and permission_action is RAISE.
@@ -479,7 +479,7 @@ class FileSystemTree:
             visited_paths: Set of paths that have already been visited (to prevent loops).
 
         Yields:
-            Pairs of (absolute_path, relative_path) for each file.
+            Pairs of (path, relative_path) for each file.
         """
         # Initialize visited_paths if not provided (first call)
         if visited_paths is None:
@@ -513,7 +513,7 @@ class FileSystemTree:
             current_path: Path to the current node relative to root.
 
         Yields:
-            Tuples of (absolute_path, relative_path, target) for each symlink.
+            Tuples of (path, relative_path, target) for each symlink.
         """
         if node.is_symlink and not self._is_loop(node):
             abs_path = self.root_path / current_path
@@ -529,7 +529,7 @@ class FileSystemTree:
         """Generate a tree representation of the filesystem one line at a time.
 
         Generates output similar to the Unix 'tree' command, with files and directories
-        shown in a hierarchical structure using ASCII characters.
+        shown in a hierarchical structure using box-drawing characters.
 
         Yields:
             Lines of the tree representation, including the connecting lines.
@@ -542,9 +542,9 @@ class FileSystemTree:
             >>> for line in tree.stream_tree_representation():  # doctest: +SKIP
             ...     print(line)
             src/
-            ├── main.py
-            └── utils/
-                └── helpers.py
+            ├── utils/
+            │   └── helpers.py
+            └── main.py
         """
         if self._tree is None:
             self._build_tree()
@@ -602,16 +602,16 @@ class FileSystemTree:
             >>> tree = FileSystemTree("src")  # doctest: +SKIP
             >>> print(tree.get_tree_representation())  # doctest: +SKIP
             src/
-            ├── main.py
-            └── utils/
-                └── helpers.py
+            ├── utils/
+            │   └── helpers.py
+            └── main.py
         """
         return "\n".join(self.stream_tree_representation())
 
     def refresh(self) -> None:
         """Refresh the tree to reflect current filesystem state.
 
-        Clears the cached tree and counts, forcing a rebuild on next access.
+        Discards the cached tree and counts, and rebuilds the tree.
         Use this method if the filesystem has changed and you need up-to-date
         information.
 
@@ -620,7 +620,6 @@ class FileSystemTree:
             >>> tree.get_file_count()  # doctest: +SKIP
             5
             >>> # ... files added to src/ ...
-            >>> tree = FileSystemTree("src")  # doctest: +SKIP
             >>> tree.refresh()  # doctest: +SKIP
             >>> tree.get_file_count()  # doctest: +SKIP
             6

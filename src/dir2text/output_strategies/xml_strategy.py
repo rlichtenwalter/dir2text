@@ -85,11 +85,6 @@ class XMLOutputStrategy(OutputStrategy):
         </file>
         >>> print(strategy.format_symlink("link.py", "./real.py"), end="")
         <symlink path="link.py" target="./real.py" />
-
-    Note:
-        Unlike some other output strategies that might be flexible about token count
-        placement, XML requires all attributes to be in the opening tag to maintain
-        valid XML syntax.
     """
 
     def __init__(self) -> None:
@@ -152,8 +147,7 @@ class XMLOutputStrategy(OutputStrategy):
     def format_content(self, content: str) -> str:
         """Format a chunk of file content for XML inclusion.
 
-        Escapes the content chunk to ensure valid XML, handling special characters
-        like <, >, &, " and '.
+        Escapes <, > and &, and replaces characters that XML 1.0 forbids with U+FFFD.
 
         Args:
             content: A chunk of file content to format.
@@ -168,7 +162,7 @@ class XMLOutputStrategy(OutputStrategy):
             >>> print(strategy.format_content('<script src="test.js">'))
             &lt;script src="test.js"&gt;
         """
-        # We're going to preserve the double quotes as-is for unit test compatibility
+        # Quotes need no escaping in XML character data
         escaped = xml_escape(content)
         return escaped
 

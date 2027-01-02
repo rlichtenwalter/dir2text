@@ -36,8 +36,8 @@ class GitIgnoreExclusionRules(BaseExclusionRules):
     """Implementation of exclusion rules using .gitignore pattern syntax.
 
     This class implements the BaseExclusionRules interface using standard .gitignore pattern
-    matching rules. It uses the pathspec library to match file paths against patterns in
-    the same way that Git does.
+    matching rules, using the pathspec library. The directory tree calls exclude_entry(),
+    which matches as Git does. exclude() checks a single path against the patterns.
 
     The rules support all standard .gitignore syntax including:
     - Basic globs (*, ?, [abc], [0-9], etc.)
@@ -124,17 +124,14 @@ class GitIgnoreExclusionRules(BaseExclusionRules):
     def exclude(self, path: str) -> bool:
         """Check if a path should be excluded based on the loaded .gitignore patterns.
 
-        This method matches the provided path against all loaded patterns using Git's
-        pattern matching rules. The path is matched exactly as provided - no path
-        normalization is performed.
+        The last matching pattern decides. A path in a directory that matches a pattern
+        such as "build/" matches too.
 
         Args:
             path: The path to check. Can be any path-like object.
 
         Returns:
-            bool: True if the path matches any non-negated pattern or matches a negated
-                pattern that isn't overridden by a later non-negated pattern, False
-                otherwise.
+            bool: True if the last pattern that matches is not a negation, False otherwise.
 
         Example:
             >>> import tempfile

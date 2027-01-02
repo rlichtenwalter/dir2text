@@ -86,8 +86,7 @@ class OutputStrategy(ABC):
         Args:
             relative_path: The relative path of the file being formatted.
             file_type: The type of file content ("text" or "binary"). Used to
-                provide explicit type information in the output for better LLM
-                understanding of content format.
+                mark the content type in the output.
             file_token_count: Total token count for the file's content if token
                 counting is enabled. Must be provided if requires_tokens_in_start
                 is True and token counting is enabled.
@@ -105,7 +104,8 @@ class OutputStrategy(ABC):
     def format_content(self, content: str) -> str:
         """Format a chunk of file content.
 
-        This method is called one or more times with chunks of the file's content.
+        This method is called for each chunk of the file's content, and not at all for
+        an empty file.
         The content should be appropriately escaped/formatted for the output format
         but should not include format-specific wrappers.
 

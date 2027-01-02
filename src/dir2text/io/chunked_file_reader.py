@@ -17,12 +17,11 @@ class ChunkedFileReader:
     Args:
         file_obj: An opened text file object to read from. The file should already be
             configured with appropriate encoding and error handling settings.
-        chunk_size: Size of chunks to read in bytes. Must be at least 4096 bytes.
-            Defaults to 65536 (64 KB).
+        chunk_size: Number of characters to read at a time. Must be at least 4096.
+            Defaults to 65536.
 
     Raises:
-        ValueError: If chunk_size is less than 4096 bytes.
-        TypeError: If file_obj is not a text file object.
+        ValueError: If chunk_size is less than 4096.
 
     Example:
         >>> with open("myfile.txt", "r", encoding="utf-8") as f:  # doctest: +SKIP
@@ -31,13 +30,13 @@ class ChunkedFileReader:
         ...         process_chunk(chunk)
     """
 
-    MINIMUM_CHUNK_SIZE = 4096  # 4 KB
+    MINIMUM_CHUNK_SIZE = 4096  # characters
 
     def __init__(self, file_obj: TextIO, chunk_size: int = 65536) -> None:
         """Initialize the chunked reader with a file object and chunk size."""
 
         if chunk_size < self.MINIMUM_CHUNK_SIZE:
-            raise ValueError(f"chunk_size must be at least {self.MINIMUM_CHUNK_SIZE} bytes, got {chunk_size}")
+            raise ValueError(f"chunk_size must be at least {self.MINIMUM_CHUNK_SIZE} characters, got {chunk_size}")
 
         self._file: TextIO = file_obj
         self._chunk_size: int = chunk_size

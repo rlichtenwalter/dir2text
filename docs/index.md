@@ -1,10 +1,8 @@
 # dir2text Documentation
 
-`dir2text` is a Python library and command-line tool for converting directory
-structures into human and machine-readable text representations. It's
-particularly useful for preparing codebases for Large Language Model (LLM)
-analysis, creating documentation, or archiving directory structures with
-content.
+`dir2text` is a Python library and command-line tool that prints a directory
+tree and the contents of its files as text, mainly as input for Large Language
+Models (LLMs).
 
 ## Quick Start
 
@@ -18,8 +16,8 @@ dir2text /path/to/directory
 # Output as JSON instead of XML
 dir2text /path/to/directory --format json
 
-# Exclude files based on .gitignore patterns
-dir2text /path/to/directory -e .gitignore
+# Exclude files using a .gitignore in the current directory, and the Git data
+dir2text /path/to/directory -e .gitignore -i ".git/"
 
 # Enable token counting (requires token_counting extra)
 dir2text /path/to/directory --tokenizer gpt-4
@@ -28,8 +26,8 @@ dir2text /path/to/directory --tokenizer gpt-4
 ## Key Features
 
 - Directory tree visualization similar to the Unix `tree` command
-- Complete file content extraction with XML or JSON formatting
-- GitIgnore-style pattern exclusions
+- File contents as XML or JSON
+- Exclusions with `.gitignore` patterns
 - Optional token counting for LLM context management (with `token_counting`
   extra)
 - Python API for programmatic use
@@ -39,7 +37,7 @@ dir2text /path/to/directory --tokenizer gpt-4
 1. **LLM Code Analysis**
 
    ```bash
-   dir2text /path/to/project -e .gitignore --tokenizer gpt-4 > project.txt
+   dir2text /path/to/project -e .gitignore -i ".git/" --tokenizer gpt-4 > project.txt
    ```
 
 2. **Project Documentation**
@@ -48,27 +46,24 @@ dir2text /path/to/directory --tokenizer gpt-4
    dir2text /path/to/project --no-contents > structure.txt
    ```
 
-3. **Directory Archiving**
+3. **Machine-Readable Output**
+
    ```bash
-   dir2text /path/to/project --format json > archive.json
+   dir2text /path/to/project --no-tree --format json > project.jsonl
    ```
 
 ## Basic Python Usage
 
 ```python
-from dir2text import FileSystemTree
-from dir2text.file_content_printer import FileContentPrinter
-from dir2text.output_strategies import XMLOutputStrategy
+from dir2text import StreamingDir2Text
 
-# Create a file system tree
-fs_tree = FileSystemTree("/path/to/directory")
+analyzer = StreamingDir2Text("/path/to/directory")
 
 # Print directory structure
-print(fs_tree.get_tree_representation())
+for line in analyzer.stream_tree():
+    print(line, end="")
 
 # Print file contents with XML formatting
-printer = FileContentPrinter(fs_tree, output_format="xml")
-for abs_path, rel_path, content_iter in printer.yield_file_contents():
-    for chunk in content_iter:
-        print(chunk, end='')
+for chunk in analyzer.stream_contents():
+    print(chunk, end="")
 ```

@@ -15,6 +15,7 @@ dir2text [OPTIONS] DIRECTORY
 
 | Option                           | Description                                                     | Example                                      |
 | -------------------------------- | --------------------------------------------------------------- | -------------------------------------------- |
+| `-h, --help`                     | Show help and exit                                              | `dir2text --help`                            |
 | `-V, --version`                  | Show version information and exit                               | `dir2text --version`                         |
 | `-o, --output FILE`              | Output file path                                                | `dir2text dir -o output.txt`                 |
 | `-e, --exclude FILE`             | Path to exclusion file (can be specified multiple times)        | `dir2text dir -e .gitignore -e .npmignore`   |
@@ -23,7 +24,7 @@ dir2text [OPTIONS] DIRECTORY
 | `-f, --format FORMAT`            | Output format (xml/json)                                        | `dir2text dir -f json`                       |
 | `-T, --no-tree`                  | Skip directory tree                                             | `dir2text dir -T`                            |
 | `-C, --no-contents`              | Skip file contents                                              | `dir2text dir -C`                            |
-| `-s, --summary`                  | Print summary report (stderr, stdout, or file)                  | `dir2text dir -s stderr`                     |
+| `-s, --summary DEST`             | Print summary report (stderr, stdout, or file)                  | `dir2text dir -s stderr`                     |
 | `-t, --tokenizer MODEL`          | Model for token counting                                        | `dir2text dir -t gpt-4`                      |
 | `-P, --permission-action ACTION` | Permission error handling                                       | `dir2text dir -P warn`                       |
 | `-B, --binary-action ACTION`     | Binary file handling                                            | `dir2text dir -B encode`                     |
@@ -38,15 +39,15 @@ dir2text --version
 dir2text X.X.X
 ```
 
-When the version flag is used, the program prints the version and exits
-immediately, ignoring any other flags.
+The program prints the version and exits. Options before `--version` are still
+checked.
 
 ## Output Formats
 
 ### XML Format (Default)
 
 ```bash
-dir2text /path/to/project
+dir2text -T /path/to/project
 
 # Example output:
 <file path="src/main.py" content_type="text">
@@ -59,12 +60,15 @@ def main():
 ### JSON Format
 
 ```bash
-dir2text /path/to/project -f json
+dir2text -T /path/to/project -f json
 
 # Example output:
 {"type": "file", "path": "src/main.py", "content_type": "text", "content": "def main():\n    print(\"Hello, World!\")\n"}
 {"type": "symlink", "path": "link/to/readme.md", "target": "../README.md"}
 ```
+
+Each file or symlink is one JSON object on its own line (JSON Lines). Without
+`-T`, both formats print the directory tree first as plain text.
 
 ## Directory Structure
 
@@ -90,8 +94,8 @@ By default, symbolic links are represented as symlinks without following them:
 dir2text /path/to/project
 ```
 
-This shows symlinks clearly marked with their targets in the tree output, and as
-separate elements in content output.
+This shows symlinks with their targets in the tree output, and as separate
+elements in content output.
 
 To follow symbolic links during traversal (similar to Unix `find -L`):
 
@@ -99,8 +103,8 @@ To follow symbolic links during traversal (similar to Unix `find -L`):
 dir2text -L /path/to/project
 ```
 
-This includes the content that symlinks point to, while still protecting against
-symlink loops.
+This includes the content that symlinks point to. Links that would loop are left
+out.
 
 ## File Selection
 
@@ -116,7 +120,16 @@ dir2text /path/to/project -e .gitignore -e .npmignore -e custom.ignore
 
 When using multiple exclusion files, they are processed in the order specified
 on the command line. This is important when using negation patterns (starting
-with `!`), because later rules can override earlier ones.
+with `!`), because later rules can override earlier ones. A file inside an
+excluded directory cannot be re-included.
+
+The path given to `-e` is relative to the current directory, not to the scanned
+directory. Its patterns are matched against paths relative to the scanned
+directory. Only the files you name are read, so nested `.gitignore` files have
+no effect.
+
+dir2text excludes nothing by default. To leave out the Git data of a repository,
+add `-i ".git/"`.
 
 Common exclusion patterns:
 
@@ -200,10 +213,10 @@ leaves it out of the tree and contents, so it never reads its own output back.
 Control how binary files are processed:
 
 ```bash
-# Ignore binary files (default) - skip silently
+# Leave out binary contents silently (default); files stay in the tree
 dir2text /path/to/project -B ignore
 
-# Show warnings for binary files but skip them
+# Leave out binary contents, with a warning for each file
 dir2text /path/to/project -B warn
 
 # Include binary files as base64-encoded content
@@ -215,17 +228,12 @@ dir2text /path/to/project -B fail
 
 ### Binary File Detection
 
-Files are automatically detected as binary using a two-phase approach for
-optimal performance:
-
-1. **Fast extension-based detection**: Common extensions like `.jpg`, `.png`,
-   `.mp4`, `.exe` are immediately classified as binary without reading file
-   content
-2. **Content analysis fallback**: Files with unknown extensions are analyzed by
-   reading a small chunk to detect:
-   - Null bytes (strong binary indicator)
-   - Text encoding compatibility (UTF-8, Latin-1, CP1252, UTF-16)
-   - Control character ratios
+A file with a known extension (such as `.jpg`, `.exe`, `.py` or `.txt`) is
+classed by that extension without being read. For any other file, dir2text reads
+the first 8192 bytes. The file is binary if they contain a NUL byte, or if more
+than 1% of them are control characters other than tab, newline and carriage
+return. UTF-16 text is therefore treated as binary, unless the file has a known
+text extension.
 
 ### Binary File Actions
 
@@ -234,11 +242,7 @@ optimal performance:
 ```bash
 dir2text /path/to/project -B ignore
 
-# Output: Binary files are silently skipped
-<directory path="project">
-  <file path="README.md">...</file>
-  <!-- image.jpg skipped -->
-</directory>
+# A binary file appears in the tree but has no entry in the contents
 ```
 
 #### warn
@@ -246,12 +250,8 @@ dir2text /path/to/project -B ignore
 ```bash
 dir2text /path/to/project -B warn
 
-# Output: Warnings printed to stderr, files still skipped
-Warning: Skipping binary file: images/photo.jpg
-<directory path="project">
-  <file path="README.md">...</file>
-  <!-- photo.jpg skipped with warning -->
-</directory>
+# The contents are left out as with "ignore", and stderr shows:
+Warning: Binary file detected: /path/to/project/images/photo.jpg
 ```
 
 #### encode
@@ -261,10 +261,7 @@ dir2text /path/to/project -B encode
 
 # Output: Binary content included as base64
 <file path="images/logo.png [binary]" content_type="binary">
-iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABHNCSVQICAgIfAhkiAAAAAlwSFlz
-AAALEgAACxIB0t1+/AAAABZ0RVh0Q3JlYXRpb24gVGltZQAwMS8yOS8xMC7F9wAABaJJREFUOMtV
-...
-</file>
+iVBORw0KGgoAAAANSUhEUg...</file>
 ```
 
 #### fail
@@ -272,21 +269,10 @@ AAALEgAACxIB0t1+/AAAABZ0RVh0Q3JlYXRpb24gVGltZQAwMS8yOS8xMC7F9wAABaJJREFUOMtV
 ```bash
 dir2text /path/to/project -B fail
 
-# Output: Processing stops at first binary file
-Error: Binary file encountered: images/photo.jpg
-Use --binary-action to specify how binary files should be handled.
+# Processing stops at the first binary file with exit status 1.
+# Output written before that file remains.
+Error: Binary file detected: /path/to/project/images/photo.jpg
 ```
-
-### Performance Considerations
-
-The binary detection system is optimized for performance:
-
-- **Extension-based fast-path**: Files with known extensions (`.py`, `.js`,
-  `.jpg`, `.mp4`) are classified instantly without file I/O
-- **Streaming base64 encoding**: When using `-B encode`, binary files are
-  processed in optimized chunks to maintain constant memory usage
-- **Token counting consistency**: Base64-encoded binary files support token
-  counting with the same streaming approach as text files
 
 ## Token Counting
 
@@ -306,17 +292,19 @@ def main():
 </file>
 ```
 
-Supported models:
-
-- `gpt-4` (recommended default)
-- `gpt-3.5-turbo`
-- `text-davinci-003`
+Any model name that tiktoken knows is accepted, for example `gpt-4o`, `gpt-4` or
+`gpt-3.5-turbo`. There is no default model. tiktoken downloads each encoding the
+first time it is used, so the first run needs network access.
 
 ## Summary Reporting
 
 The summary always includes directory, file, symlink, line, and character
 counts. Token counts are only included when a tokenizer model is specified with
 `-t`.
+
+Line, token and character counts cover the tree and the file contents as
+printed, but not the XML tags or JSON wrappers, so the full output is somewhat
+larger than the counts.
 
 Control where summary information is displayed:
 
@@ -327,21 +315,21 @@ dir2text -s stderr /path/to/project
 # Print summary to stdout
 dir2text -s stdout /path/to/project
 
-# Include summary in the output file
+# Append summary to the output file
 dir2text -s file -o output.txt /path/to/project
 
 # Include token counts in summary by specifying tokenizer
 dir2text -s stderr -t gpt-4 /path/to/project
 ```
 
-Example summary output:
+Example summary output (the `Tokens` line appears only with `-t`):
 
 ```text
 Directories: 5
 Files: 12
 Symlinks: 2
 Lines: 245
-Tokens: 1503  # Only shown when -t is specified
+Tokens: 1503
 Characters: 12450
 ```
 
@@ -353,10 +341,11 @@ Characters: 12450
 # Generate directory structure only
 dir2text /path/to/project --no-contents > structure.txt
 
-# Full documentation in JSON
+# File contents as JSON Lines
 dir2text /path/to/project \
+    -T \
     -f json \
-    -o documentation.json
+    -o contents.jsonl
 ```
 
 ### LLM Analysis
@@ -365,15 +354,17 @@ dir2text /path/to/project \
 # Prepare for LLM with token counting and size limits (skip binary files)
 dir2text \
     -e .gitignore \
+    -i ".git/" \
     -M 1MB \
     -B ignore \
     -t gpt-4 \
     -o project_for_llm.txt \
     /path/to/project
 
-# Include binary files as base64 for multimodal LLM analysis
+# Include binary files as base64 text (this can use many tokens)
 dir2text \
     -e .gitignore \
+    -i ".git/" \
     -M 1MB \
     -B encode \
     -t gpt-4 \
@@ -383,6 +374,7 @@ dir2text \
 # Show binary file warnings to track what's being skipped
 dir2text \
     -e .gitignore \
+    -i ".git/" \
     -M 500KB \
     -B warn \
     -t gpt-4 \
@@ -390,9 +382,10 @@ dir2text \
     /path/to/project \
     > project_for_llm.txt 2> stats_and_warnings.txt
 
-# Focus on code files only with reasonable size limits
+# Leave out Markdown, text and JSON files, and files over 100 KB
 dir2text \
     -e .gitignore \
+    -i ".git/" \
     -i "*.md" -i "*.txt" -i "*.json" \
     -M 100KB \
     -B ignore \
@@ -403,16 +396,16 @@ dir2text \
 ### Binary File Processing
 
 ```bash
-# Skip binary files silently (fastest, most common)
+# Leave out binary contents silently
 dir2text /path/to/project -B ignore
 
-# Get visibility into binary files without including content
+# List binary files without including their content
 dir2text /path/to/project -B warn 2> binary_files_found.log
 
-# Include images and other binary assets for multimodal processing
+# Include images and other binary files as base64 text
 dir2text /path/to/project -B encode -o project_with_assets.txt
 
-# Ensure no binary files are present in output (strict text-only)
+# Stop with an error if there is any binary file
 dir2text /path/to/project -B fail
 ```
 
@@ -425,42 +418,23 @@ dir2text -L /path/to/project -o project_with_linked_content.txt
 
 ## Exit Codes
 
-| Code | Meaning                                    |
-| ---- | ------------------------------------------ |
-| 0    | Success                                    |
-| 1    | Runtime error                              |
-| 2    | Command-line syntax error                  |
-| 126  | Permission denied                          |
-| 130  | Interrupted by SIGINT (Ctrl+C)             |
-| 141  | Broken pipe (SIGPIPE) on Unix-like systems |
+| Code | Meaning                                                                    |
+| ---- | -------------------------------------------------------------------------- |
+| 0    | Success                                                                    |
+| 1    | Runtime error, such as a missing directory or exclusion file, or `-B fail` |
+| 2    | Command-line syntax error, including an invalid `-M` size                  |
+| 126  | Permission denied                                                          |
+| 130  | Interrupted by SIGINT (Ctrl+C)                                             |
+| 141  | Broken pipe (SIGPIPE) on Unix-like systems                                 |
 
 ## Error Handling
 
-### Permission Errors
-
-```bash
-# Use appropriate permission action
-dir2text /path/to/project -P warn
-```
-
-### Binary File Errors
-
-```bash
-# Handle binary files based on your needs
-dir2text /path/to/project -B warn    # Show warnings but continue
-dir2text /path/to/project -B fail    # Stop at first binary file
-dir2text /path/to/project -B encode  # Include as base64
-```
-
 ### Token Counting Errors
 
-If token counting is requested but tiktoken is not available, a helpful error
-message is displayed:
+If token counting is requested but tiktoken is not available, dir2text prints
+this and exits with status 1:
 
 ```text
-Error: Token counting was requested with -t/--tokenizer, but the required tiktoken library is not installed.
-To enable token counting, install dir2text with the 'token_counting' extra:
-    pip install "dir2text[token_counting]"
-    # or with Poetry:
-    poetry add "dir2text[token_counting]"
+Error: Token counting was requested with -t/--tokenizer, but the required tiktoken library is not installed. To enable token counting, install dir2text with the 'token_counting' extra: 'pip install dir2text[token_counting]'.
+With uv: uv pip install "dir2text[token_counting]"
 ```

@@ -23,12 +23,10 @@ from dir2text.types import PathType
 
 
 class StreamingDir2Text:
-    """Streaming directory analyzer that minimizes memory usage through incremental processing.
+    """Directory analyzer that streams the tree and file contents.
 
-    This class provides a memory-efficient interface for analyzing directory structures and
-    their contents. It processes files incrementally, reading and outputting content in
-    chunks rather than loading entire files into memory. This streaming approach enables
-    processing of large directories and files while maintaining constant memory usage.
+    Files are read in chunks, so memory use does not depend on file size. The directory
+    tree is held in memory and grows with the number of files.
 
     Streaming properties:
     - Each streaming operation (tree, contents) can only be performed once
@@ -52,17 +50,18 @@ class StreamingDir2Text:
         >>> for line in analyzer.stream_tree():  # doctest: +SKIP
         ...     print(line, end="")  # Each line includes newline
         src/
-        ├── file1.txt
-        └── subdir/
-            └── file2.txt
+        ├── subdir/
+        │   └── file2.txt
+        └── file1.txt
         >>> print(f"Tree metrics: {analyzer.line_count}")  # doctest: +SKIP
-        Tree metrics: 4
+        Tree metrics: 5
 
     Raises:
-        ValueError: If directory is invalid or output format is unsupported.
-        FileNotFoundError: If directory is deleted after object creation but before streaming begins.
+        ValueError: If directory is invalid, output format is unsupported, or the tokenizer
+            for tokenizer_model cannot be loaded.
+        FileNotFoundError: If directory is deleted while the tree is being built.
         PermissionError: If access is denied and permission_action is "raise".
-        TokenizationError: If token counting is enabled but tokenizer initialization fails.
+        TokenizerNotAvailableError: If tokenizer_model is given but tiktoken is not installed.
     """
 
     def __init__(
@@ -96,7 +95,7 @@ class StreamingDir2Text:
 
         Raises:
             ValueError: If directory is invalid or output format is unsupported.
-            FileNotFoundError: If directory is deleted after object creation but before streaming begins.
+            FileNotFoundError: If directory is deleted while the tree is being built.
             PermissionError: If access is denied and permission_action is "raise".
         """
         # Validate inputs
@@ -307,7 +306,6 @@ class StreamingDir2Text:
 
         Raises:
             RuntimeError: If tree has already been streamed.
-            PermissionError: If access is denied and permission_action is "raise".
 
         Note:
             - Can only be called once
@@ -318,7 +316,7 @@ class StreamingDir2Text:
             >>> tree = StreamingDir2Text(".")  # doctest: +SKIP
             >>> for line in tree.stream_tree():  # doctest: +SKIP
             ...     print(line, end="")  # line already includes newline
-            ./
+            myproject/
             ├── file1.txt
             └── file2.txt
         """
@@ -439,7 +437,7 @@ class Dir2Text(StreamingDir2Text):
 
         Raises:
             ValueError: If directory is invalid or output format is unsupported.
-            FileNotFoundError: If directory is deleted after object creation but before processing begins.
+            FileNotFoundError: If directory is deleted while the tree is being built.
             PermissionError: If access is denied and permission_action is "raise".
         """
         super().__init__(

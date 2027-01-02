@@ -5,9 +5,10 @@ counting feature.
 
 ## Prerequisites
 
-- Python 3.9.1 or later
+- Python 3.11 or later
 - pip for package installation
-- Optional: Rust compiler and Cargo (for token counting feature)
+- Optional: Rust compiler and Cargo (only if `tiktoken` has no prebuilt wheel
+  for your platform)
 
 ## Basic Installation
 
@@ -21,12 +22,11 @@ pip install "dir2text[token_counting]"
 
 ## Token Counting Support
 
-The token counting feature requires additional dependencies:
+Token counting needs the `tiktoken` library, which the `token_counting` extra
+installs. Prebuilt wheels cover common platforms. `tiktoken` downloads each
+encoding the first time it is used, so the first run needs network access.
 
-- tiktoken library
-- Rust compiler (for tiktoken installation)
-
-### Installing Rust (for token counting)
+### Installing Rust (only if no tiktoken wheel is available)
 
 #### Linux/macOS
 
@@ -39,7 +39,8 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 1. Download and run [rustup-init.exe](https://win.rustup.rs/)
 2. Follow the installation prompts
 
-Ensure Rust is in your PATH before installing dir2text with token counting.
+If you need Rust, make sure it is in your PATH before installing dir2text with
+token counting.
 
 ## Virtual Environments
 
@@ -71,52 +72,30 @@ dir2text --help
 python -c "import dir2text; print(dir2text.__version__)"
 
 # Test token counting if installed
-python -c """
-from dir2text.token_counter import TokenCounter
-try:
-    counter = TokenCounter()
-    print('Token counting available')
-except ImportError:
-    print('Token counting not available')
-"""
+python -c "from dir2text.token_counter import TokenCounter; print(TokenCounter('gpt-4').count('Hello').tokens)"
 ```
+
+The last command prints a number if token counting works. It raises
+`TokenizerNotAvailableError` if the extra is not installed.
 
 ## Common Issues and Solutions
 
 ### Token Counter Not Available
 
-If you see "TokenizerNotAvailableError":
+If you see `TokenizerNotAvailableError` in Python, or "the required tiktoken
+library is not installed" on the command line:
 
 1. Install with token counting support:
    ```bash
    pip install "dir2text[token_counting]"
    ```
-2. Ensure Rust compiler is installed
-3. Verify Python version is 3.9.1 or later
+2. If pip tries to build `tiktoken` from source, install a Rust compiler
+3. Verify Python version is 3.11 or later
 
 ### Permission Errors
 
-If you encounter permission errors:
-
-1. On Unix-like systems:
-   - Use `sudo` or install in a virtual environment
-2. On Windows:
-   - Run command prompt as administrator
-   - Use a virtual environment
-
-## Platform-Specific Notes
-
-### Unix-like Systems
-
-- Ensure write permissions for installation directory
-- Consider using user-level installation: `pip install --user`
-- Use virtual environments for isolation
-
-### Windows
-
-- Run installers with administrator privileges if needed
-- Use Windows PowerShell for best compatibility
-- Ensure Python is in system PATH
+If pip reports a permission error, install in a virtual environment (see above)
+or use `pip install --user`.
 
 ## Upgrading
 
@@ -132,10 +111,5 @@ pip uninstall dir2text
 
 ## Getting Help
 
-If you encounter installation issues:
-
-1. Check the error message carefully
-2. Verify prerequisites are met
-3. Try the solutions in Common Issues
-4. Create an issue in the
-   [GitHub repository](https://github.com/rlichtenwalter/dir2text)
+If the solutions above do not help, create an issue in the
+[GitHub repository](https://github.com/rlichtenwalter/dir2text)

@@ -2,10 +2,10 @@
 
 This module implements token counting using OpenAI's tiktoken library,
 with support for counting lines and characters as well. Tokenization
-uses either the cl100k_base or p50k_base encodings, which provide good
-approximations for most modern language models.
+uses the encoding that tiktoken assigns to the model.
 
-Primary models and their encodings:
+Some models and their encodings:
+- GPT-4o models (gpt-4o) - o200k_base encoding
 - GPT-4 models (gpt-4, gpt-4-32k) - cl100k_base encoding
 - GPT-3.5-Turbo models (gpt-3.5-turbo) - cl100k_base encoding
 - Text Davinci models (text-davinci-003) - p50k_base encoding
@@ -32,15 +32,14 @@ class CountResult(NamedTuple):
 class TokenCounter:
     """Counter for tokens, lines, and characters in text content.
 
-    This module implements token counting using OpenAI's tiktoken library,
-    with support for counting lines and characters as well. If tiktoken is not
-    installed or no model is specified, the counter will still function but will
-    only count lines and characters, returning None for token counts.
+    This class implements token counting using OpenAI's tiktoken library,
+    with support for counting lines and characters as well. If no model is
+    specified, only lines and characters are counted and token counts are None.
 
-    Tokenization uses either the cl100k_base or p50k_base encodings, which provide good
-    approximations for most modern language models.
+    Tokenization uses the encoding that tiktoken assigns to the model.
 
-    Primary models and their encodings:
+    Some models and their encodings:
+    - GPT-4o models (gpt-4o) - o200k_base encoding
     - GPT-4 models (gpt-4, gpt-4-32k) - cl100k_base encoding
     - GPT-3.5-Turbo models (gpt-3.5-turbo) - cl100k_base encoding
     - Text Davinci models (text-davinci-003) - p50k_base encoding
@@ -57,10 +56,6 @@ class TokenCounter:
     Example:
         >>> counter = TokenCounter(model="gpt-4")
         >>> _ = counter.count("Hello\\nworld!")  # Count lines, characters, and tokens if available
-
-    Note:
-        Token counting requires both the tiktoken library to be installed and a model to be specified.
-        If either is not provided, token counts will be None.
 
     Raises:
         ValueError: If the specified model's tokenizer cannot be loaded.

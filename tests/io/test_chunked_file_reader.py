@@ -72,7 +72,7 @@ def test_chunk_size_validation() -> None:
 
     with pytest.raises(ValueError) as exc_info:
         ChunkedFileReader(file_obj, chunk_size=2048)  # Less than minimum
-    assert "chunk_size must be at least" in str(exc_info.value)
+    assert "chunk_size must be at least 4096 characters" in str(exc_info.value)
 
 
 def test_iterator_protocol() -> None:

@@ -69,3 +69,17 @@ def test_main_token_counting_with_tiktoken(mock_tiktoken_available):
         except Exception as e:
             # The important part is that it's not a TokenizerNotAvailableError
             assert "TokenizerNotAvailableError" not in str(type(e).__name__)
+
+
+def test_missing_tiktoken_prints_install_hint_once(mock_tiktoken_unavailable, tmp_path, monkeypatch, capsys):
+    """The pip command appears once, with the uv form after it."""
+    monkeypatch.setattr("sys.argv", ["dir2text", "-t", "gpt-4", "-o", str(tmp_path / "out.xml"), str(tmp_path)])
+
+    with pytest.raises(SystemExit) as excinfo:
+        main()
+
+    assert excinfo.value.code == 1
+    error = capsys.readouterr().err
+    assert error.count("To enable token counting") == 1
+    assert error.replace("uv pip install", "").count("pip install") == 1
+    assert error.count("uv pip install") == 1
