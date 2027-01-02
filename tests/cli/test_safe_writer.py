@@ -2,7 +2,9 @@
 
 import errno
 import os
+import sys
 import tempfile
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -91,12 +93,64 @@ def test_safe_writer_init_with_invalid_type():
 
 def test_safe_writer_write(mock_signals):
     """Test SafeWriter.write method with normal conditions."""
-    with patch("os.write") as mock_write:
+    with patch("os.write", return_value=9) as mock_write:
         writer = SafeWriter(3)  # Use fd 3
         writer.write("test data")
 
         # Check that os.write was called with correct args
         mock_write.assert_called_once_with(3, b"test data")
+
+
+def test_safe_writer_write_continues_after_short_write(mock_signals):
+    """A pipe that takes only part of the data gets the rest."""
+    received = bytearray()
+
+    def write_at_most_four(fd, data):
+        received.extend(data[:4])
+        return min(4, len(data))
+
+    with patch("os.write", side_effect=write_at_most_four):
+        SafeWriter(3).write("caf\N{LATIN SMALL LETTER E WITH ACUTE} test data")
+
+    assert received.decode("utf-8") == "caf\N{LATIN SMALL LETTER E WITH ACUTE} test data"
+
+
+def test_safe_writer_stops_between_short_writes_on_signal(mock_signals):
+    """A signal received during a short write ends the output."""
+
+    def write_then_interrupt(fd, data):
+        mock_signals.sigint_received.is_set.return_value = True
+        return 4
+
+    with patch("os.write", side_effect=write_then_interrupt) as mock_write:
+        with pytest.raises(BrokenPipeError):
+            SafeWriter(3).write("test data")
+
+        assert mock_write.call_count == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="select works only on sockets on Windows")
+def test_safe_writer_waits_for_full_nonblocking_pipe():
+    """Output larger than the buffer of a non-blocking pipe arrives complete."""
+    data = "0123456789abcdef" * 65536
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(write_fd, False)
+    received = bytearray()
+
+    def drain():
+        while chunk := os.read(read_fd, 65536):
+            received.extend(chunk)
+
+    reader = threading.Thread(target=drain)
+    reader.start()
+    try:
+        SafeWriter(write_fd).write(data)
+    finally:
+        os.close(write_fd)
+        reader.join(timeout=30)
+        os.close(read_fd)
+
+    assert received.decode("utf-8") == data
 
 
 def test_safe_writer_write_after_close():

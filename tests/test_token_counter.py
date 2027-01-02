@@ -21,7 +21,7 @@ def mock_tiktoken_unavailable():
 @pytest.fixture
 def mock_encoder():
     encoder = MagicMock()
-    encoder.encode.side_effect = lambda text: [0] * len(text)  # Mock tokenization
+    encoder.encode_ordinary.side_effect = lambda text: [0] * len(text)  # Mock tokenization
     return encoder
 
 
@@ -142,7 +142,7 @@ def test_reset_counts(mock_tiktoken_available, mock_encoder):
 def test_tokenization_error(mock_tiktoken_available):
     with patch("tiktoken.encoding_for_model") as mock_encoding:
         mock_encoder = MagicMock()
-        mock_encoder.encode.side_effect = Exception("Tokenization failed")
+        mock_encoder.encode_ordinary.side_effect = Exception("Tokenization failed")
         mock_encoding.return_value = mock_encoder
 
         counter = TokenCounter(model="gpt-4")
@@ -213,7 +213,7 @@ def test_model_support_behavior(mock_tiktoken_available):
 
         # Test supported model
         mock_encoding_for_model.side_effect = None
-        mock_encoding_for_model.return_value = MagicMock(encode=lambda x: [0] * len(x))
+        mock_encoding_for_model.return_value = MagicMock(encode_ordinary=lambda x: [0] * len(x))
 
         counter = TokenCounter(model="gpt-4")
         result = counter.count("test")

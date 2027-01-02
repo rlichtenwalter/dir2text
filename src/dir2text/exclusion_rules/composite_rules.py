@@ -98,6 +98,21 @@ class CompositeExclusionRules(BaseExclusionRules):
         """
         return any(rule.exclude(path) for rule in self.rules)
 
+    def exclude_entry(self, path: str, is_dir: bool) -> bool:
+        """Check if an entry of a directory tree should be excluded by any constituent rule.
+
+        Args:
+            path: Path to check, without a trailing slash.
+            is_dir: Whether the entry is a directory.
+
+        Returns:
+            True if ANY of the constituent rules excludes the entry.
+        """
+        if type(self).exclude is not CompositeExclusionRules.exclude:
+            # A subclass that changes exclude() expects the tree to use it.
+            return super().exclude_entry(path, is_dir)
+        return any(rule.exclude_entry(path, is_dir) for rule in self.rules)
+
     def has_rules(self) -> bool:
         """Check if any constituent rule has rules configured.
 

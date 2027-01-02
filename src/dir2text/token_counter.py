@@ -180,7 +180,8 @@ class TokenCounter:
 
         if self.tiktoken_available and self.encoder is not None and self.model is not None:
             try:
-                tokens = len(self.encoder.encode(text))
+                # File content is plain text, so "<|endoftext|>" in it is not a special token.
+                tokens = len(self.encoder.encode_ordinary(text))
                 if self._total_tokens is None:
                     self._total_tokens = 0
                 self._total_tokens += tokens

@@ -376,8 +376,7 @@ processing repositories of any size.
 **Q: How does dir2text handle symbolic links?** A: By default, dir2text
 represents symlinks as symbolic links in both tree and content output without
 following them. With the `-L` option, it follows symlinks similar to Unix tools
-like `find -L`. In both modes, symlink loop detection prevents infinite
-recursion.
+like `find -L`. With `-L`, links that would loop are left out.
 
 **Q: Can I use this with binary files?** A: Yes! dir2text provides flexible
 binary file handling with the `-B/--binary-action` option:
