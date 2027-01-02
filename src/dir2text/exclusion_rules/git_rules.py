@@ -16,6 +16,15 @@ from .base_rules import BaseExclusionRules
 _DIRECTORY_MARK = "ps_d"
 
 
+def _collapse_stars(rule: str) -> str:
+    """Write a path segment of three or more stars as "**", which Git treats the same way.
+
+    Args:
+        rule: A line of a .gitignore file. pathspec would match only one level with "src/***".
+    """
+    return re.sub(r"(^!?|/)\*{3,}(?=/|\s*$)", r"\1**", rule) if "/" in rule else rule
+
+
 def _matches_itself(regex: re.Pattern[str], entry: str) -> bool:
     """Return True if a pattern matches an entry, not merely a directory above it.
 
@@ -23,6 +32,8 @@ def _matches_itself(regex: re.Pattern[str], entry: str) -> bool:
         regex: Expression that pathspec compiled from a .gitignore pattern.
         entry: Path to check, with a trailing slash for a directory.
     """
+    if regex.search(entry) is None:
+        return False
     marked = _DIRECTORY_MARK in regex.groupindex
     # The mark is the slash after the directory that the pattern matched.
     if marked and any(match.end(_DIRECTORY_MARK) == len(entry) for match in regex.finditer(entry)):
@@ -239,7 +250,7 @@ class GitIgnoreExclusionRules(BaseExclusionRules):
             # Append these patterns to the existing spec. `+=` rebuilds the
             # spec's matching backend; mutating `spec.patterns` in place would
             # leave the compiled backend stale (pathspec >= 1.0).
-            self.spec += PathSpec.from_lines(GitIgnoreSpecPattern, gitignore_content)
+            self.spec += PathSpec.from_lines(GitIgnoreSpecPattern, map(_collapse_stars, gitignore_content))
 
     def add_rule(self, rule: str) -> None:
         """Add a single .gitignore pattern directly.
@@ -270,4 +281,4 @@ class GitIgnoreExclusionRules(BaseExclusionRules):
             True
         """
         # Append the pattern; `+=` rebuilds the spec's matching backend.
-        self.spec += PathSpec([GitIgnoreSpecPattern(rule)])
+        self.spec += PathSpec([GitIgnoreSpecPattern(_collapse_stars(rule))])
