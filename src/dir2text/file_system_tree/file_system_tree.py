@@ -149,23 +149,8 @@ class FileSystemTree:
         # Set the root node name to the resolved directory name
         if self._tree:
             self._tree.name = self.root_path.resolve().name
-            # Establish a canonical child order so iterate_files, iterate_symlinks,
-            # and get_tree_representation all walk the tree in the same order.
-            self._sort_children_canonical(self._tree)
 
         self._count_files_and_directories()
-
-    def _sort_children_canonical(self, node: FileSystemNode) -> None:
-        """Sort a node's children in canonical order, recursively.
-
-        Canonical order: directories first, then files/symlinks, both alphabetized
-        case-insensitively by name. This matches the key used by the tree renderer
-        in `stream_tree_representation`, so every consumer of the tree sees the same
-        ordering.
-        """
-        node.children = tuple(sorted(node.children, key=lambda n: (not n.is_dir, n.name.lower())))
-        for child in node.children:
-            self._sort_children_canonical(child)
 
     def _is_excluded(self, relative_path: str, is_dir: bool, is_symlink: bool) -> bool:
         """Check a path against the exclusion rules.
@@ -218,7 +203,6 @@ class FileSystemTree:
         path: Path,
         relative_path: str,
         visited_inodes: set[FileIdentifier],
-        parent: FileSystemNode | None = None,
         real_path: str | None = "",
     ) -> FileSystemNode | None:
         """Recursively create tree nodes for a path and its children.
@@ -227,7 +211,6 @@ class FileSystemTree:
             path: Path to the entry.
             relative_path: Path relative to the root directory. Empty for the root itself.
             visited_inodes: Identifiers of the directories above this entry.
-            parent: Parent node.
             real_path: Where the entry really is, relative to the root directory. It differs from
                 relative_path below a followed link, and is None outside the root directory.
 
@@ -282,19 +265,19 @@ class FileSystemTree:
             symlink_target = None
             with contextlib.suppress(OSError):
                 symlink_target = os.readlink(path)
-            return FileSystemNode(name, parent=parent, is_symlink=True, symlink_target=symlink_target)
+            return FileSystemNode(name, is_symlink=True, symlink_target=symlink_target)
 
         if not is_dir or target_stat is None:
-            return FileSystemNode(name, parent=parent)
+            return FileSystemNode(name)
 
         # A directory that is already open further up is a loop.
         directory_id = FileIdentifier(target_stat.st_dev, target_stat.st_ino)
         if directory_id in visited_inodes:
             if is_symlink:
-                return FileSystemNode(name, parent=parent, is_symlink=True, symlink_target=_LOOP_MARKER)
-            return FileSystemNode(name, parent=parent, is_dir=True)
+                return FileSystemNode(name, is_symlink=True, symlink_target=_LOOP_MARKER)
+            return FileSystemNode(name, is_dir=True)
 
-        node = FileSystemNode(name, parent=parent, is_dir=True)
+        node = FileSystemNode(name, is_dir=True)
 
         # The inode is tracked in visited_inodes for the duration of this directory's
         # subtree so we can detect loops. The finally clause guarantees the inode is
@@ -303,6 +286,7 @@ class FileSystemTree:
         # were left behind, a later path reaching the same inode via a symlink or
         # hardlink would be falsely flagged as a loop.
         visited_inodes.add(directory_id)
+        nodes: list[FileSystemNode] = []
         try:
             try:
                 children = sorted(os.listdir(path))
@@ -317,9 +301,11 @@ class FileSystemTree:
             for child in children:
                 child_relative_path = f"{relative_path}/{child}" if relative_path else child
                 child_real_path = f"{real_path}/{child}" if real_path else child if real_path == "" else None
-                self._create_node(
-                    path / child, child_relative_path, visited_inodes, parent=node, real_path=child_real_path
+                child_node = self._create_node(
+                    path / child, child_relative_path, visited_inodes, real_path=child_real_path
                 )
+                if child_node is not None:
+                    nodes.append(child_node)
 
         except OSError as e:
             if self.permission_action == PermissionAction.RAISE:
@@ -330,6 +316,10 @@ class FileSystemTree:
         finally:
             visited_inodes.discard(directory_id)
 
+        # Directories first, then files and symlinks, both by name without regard to case,
+        # so that every walk of the tree sees the order in which it is printed. Attaching
+        # the sorted children in one step is much faster than reordering them afterwards.
+        node.children = tuple(sorted(nodes, key=lambda n: (not n.is_dir, n.name.lower())))
         return node
 
     def _visible_children(self, node: FileSystemNode) -> list[FileSystemNode]:
