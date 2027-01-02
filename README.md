@@ -71,6 +71,14 @@ dir2text -B ignore /path/to/project   # Leave out binary contents silently (defa
 dir2text -B warn /path/to/project     # Leave out binary contents, with warnings
 dir2text -B encode /path/to/project   # Include binary files as base64
 dir2text -B fail /path/to/project     # Stop on binary files
+
+# Leave out files larger than a given size
+dir2text -M 500KB /path/to/project
+
+# Handle files and directories that cannot be read
+dir2text -P ignore /path/to/project   # Leave out their contents silently (default)
+dir2text -P warn /path/to/project     # Leave out their contents, with warnings
+dir2text -P fail /path/to/project     # Stop with exit status 126
 ```
 
 The path given to `-e` is relative to the current directory, not to the scanned

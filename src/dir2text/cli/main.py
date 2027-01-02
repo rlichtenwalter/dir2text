@@ -434,10 +434,8 @@ def main() -> None:
 
     except TokenizerNotAvailableError as e:
         print(f"Error: {e!s}", file=sys.stderr)
-        print("To enable token counting, install dir2text with the 'token_counting' extra:", file=sys.stderr)
-        print('    pip install "dir2text[token_counting]"', file=sys.stderr)
-        print("    # or with uv:", file=sys.stderr)
-        print('    uv pip install "dir2text[token_counting]"', file=sys.stderr)
+        # The message already says how to install the extra with pip
+        print('With uv: uv pip install "dir2text[token_counting]"', file=sys.stderr)
         sys.exit(1)
     except Exception as e:
         print(f"Error: {e!s}", file=sys.stderr)

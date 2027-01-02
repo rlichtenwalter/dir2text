@@ -36,7 +36,7 @@ class ChunkedFileReader:
         """Initialize the chunked reader with a file object and chunk size."""
 
         if chunk_size < self.MINIMUM_CHUNK_SIZE:
-            raise ValueError(f"chunk_size must be at least {self.MINIMUM_CHUNK_SIZE} bytes, got {chunk_size}")
+            raise ValueError(f"chunk_size must be at least {self.MINIMUM_CHUNK_SIZE} characters, got {chunk_size}")
 
         self._file: TextIO = file_obj
         self._chunk_size: int = chunk_size

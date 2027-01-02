@@ -436,8 +436,5 @@ this and exits with status 1:
 
 ```text
 Error: Token counting was requested with -t/--tokenizer, but the required tiktoken library is not installed. To enable token counting, install dir2text with the 'token_counting' extra: 'pip install dir2text[token_counting]'.
-To enable token counting, install dir2text with the 'token_counting' extra:
-    pip install "dir2text[token_counting]"
-    # or with uv:
-    uv pip install "dir2text[token_counting]"
+With uv: uv pip install "dir2text[token_counting]"
 ```
