@@ -232,6 +232,40 @@ def test_patterns_exclude_what_git_ignores(tmp_path: Path, patterns: tuple[str, 
     assert files(FileSystemTree(tmp_path, exclusion_rules=composite)) == expected
 
 
+@pytest.mark.parametrize(
+    ("patterns", "expected"),
+    # As above, from `git ls-files`.
+    [
+        (("*", "!/docs", "!**/docs/**"), ["docs/api/x.md", "docs/docs/guide.md", "docs/index.md"]),
+        (("/docs/*", "!**/docs/**"), ["build/o", "docs/api/x.md", "docs/docs/guide.md", "docs/index.md"]),
+        (("*", "!***"), ["build/o", "docs/api/x.md", "docs/docs/guide.md", "docs/index.md"]),
+        (("***",), []),
+        (("build", "!/"), ["docs/api/x.md", "docs/docs/guide.md", "docs/index.md"]),
+        (("/",), ["build/o", "docs/api/x.md", "docs/docs/guide.md", "docs/index.md"]),
+    ],
+)
+def test_unusual_patterns_exclude_what_git_ignores(
+    tmp_path: Path, patterns: tuple[str, ...], expected: list[str]
+) -> None:
+    populate(tmp_path, "docs/index.md", "docs/api/x.md", "docs/docs/guide.md", "build/o")
+
+    tree = FileSystemTree(tmp_path, exclusion_rules=git_rules(*patterns))
+
+    assert files(tree) == expected
+    if not expected:
+        assert tree.get_directory_count() == 0
+
+
+def test_subclass_of_composite_rules_keeps_its_own_exclude(tmp_path: Path) -> None:
+    class Custom(CompositeExclusionRules):
+        def exclude(self, path: str) -> bool:
+            return path.endswith(".py") or super().exclude(path)
+
+    populate(tmp_path, "a.py", "b.log", "c.txt")
+
+    assert files(FileSystemTree(tmp_path, exclusion_rules=Custom([git_rules("*.log")]))) == ["c.txt"]
+
+
 def test_subclass_of_git_rules_keeps_its_own_exclude(tmp_path: Path) -> None:
     class Custom(GitIgnoreExclusionRules):
         def exclude(self, path: str) -> bool:

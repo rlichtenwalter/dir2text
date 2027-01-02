@@ -108,6 +108,9 @@ class CompositeExclusionRules(BaseExclusionRules):
         Returns:
             True if ANY of the constituent rules excludes the entry.
         """
+        if type(self).exclude is not CompositeExclusionRules.exclude:
+            # A subclass that changes exclude() expects the tree to use it.
+            return super().exclude_entry(path, is_dir)
         return any(rule.exclude_entry(path, is_dir) for rule in self.rules)
 
     def has_rules(self) -> bool:

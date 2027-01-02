@@ -23,16 +23,13 @@ def _matches_itself(regex: re.Pattern[str], entry: str) -> bool:
         regex: Expression that pathspec compiled from a .gitignore pattern.
         entry: Path to check, with a trailing slash for a directory.
     """
-    for match in regex.finditer(entry):
-        # The mark is the slash after the directory that the pattern matched.
-        slash = match.end(_DIRECTORY_MARK) if _DIRECTORY_MARK in regex.groupindex else -1
-        if slash != -1:
-            if slash == len(entry):
-                return True
-        elif match.end() < len(entry) or not entry.endswith("/"):
-            # Otherwise "src/**" has matched "src/" itself rather than something in it.
-            return True
-    return False
+    marked = _DIRECTORY_MARK in regex.groupindex
+    # The mark is the slash after the directory that the pattern matched.
+    if marked and any(match.end(_DIRECTORY_MARK) == len(entry) for match in regex.finditer(entry)):
+        return True
+    # Without the trailing slash, "src/**" matches what is in "src" and not "src" itself.
+    name = entry.rstrip("/")
+    return any(not marked or match.end(_DIRECTORY_MARK) == -1 for match in regex.finditer(name))
 
 
 class GitIgnoreExclusionRules(BaseExclusionRules):
@@ -185,6 +182,9 @@ class GitIgnoreExclusionRules(BaseExclusionRules):
             return super().exclude_entry(path, is_dir)
         entry = path + "/" if is_dir else path
         for pattern in reversed(self.spec.patterns):
+            # Git ignores a lone slash, but pathspec treats it like "*/".
+            if str(getattr(pattern, "pattern", "")).rstrip() in ("/", "!/"):
+                continue
             # Comments and blank lines have no expression.
             regex: re.Pattern[str] | None = getattr(pattern, "regex", None)  # untyped in pathspec
             if pattern.include is not None and regex is not None and _matches_itself(regex, entry):
